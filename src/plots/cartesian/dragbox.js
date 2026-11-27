@@ -21,6 +21,7 @@ var freeMode = helpers.freeMode;
 var FROM_TL = require('../../constants/alignment').FROM_TL;
 var clearGlCanvases = require('../../lib/clear_gl_canvases');
 var redrawReglTraces = require('../../plot_api/subroutines').redrawReglTraces;
+const canvasLayer = require('./canvas_layer');
 
 var Plots = require('../plots');
 
@@ -80,7 +81,7 @@ function makeDragBox(gd, plotinfo, x, y, w, h, ns, ew) {
     // do we need to edit x/y ranges?
     var editX, editY;
     // graph-wide optimization flags
-    var hasScatterGl, hasSplom, hasSVG;
+    var hasScatterGl, hasSplom, hasSVG, hasCanvas;
     // collected changes to be made to the plot by relayout at the end
     var updates;
     // scaling factors from css transform
@@ -130,6 +131,7 @@ function makeDragBox(gd, plotinfo, x, y, w, h, ns, ew) {
         hasScatterGl = fullLayout._has('scattergl');
         hasSplom = fullLayout._has('splom');
         hasSVG = fullLayout._has('svg');
+        hasCanvas = canvasLayer.hasCanvas(gd);
     }
 
     recomputeAxisLists();
@@ -907,6 +909,9 @@ function makeDragBox(gd, plotinfo, x, y, w, h, ns, ew) {
             clearGlCanvases(gd);
             redrawReglTraces(gd);
         }
+
+        // the canvas layer repaints at the current axis ranges, so it needs no viewbox
+        if(hasCanvas) canvasLayer.repaint(gd);
 
         if(hasSVG) {
             var xScaleFactor = viewBox[2] / xa0._length;

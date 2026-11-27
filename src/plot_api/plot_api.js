@@ -28,6 +28,7 @@ var dfltConfig = require('./plot_config').dfltConfig;
 var manageArrays = require('./manage_arrays');
 var helpers = require('./helpers');
 var subroutines = require('./subroutines');
+const canvasLayer = require('../plots/cartesian/canvas_layer');
 var editTypes = require('./edit_types');
 
 var AX_NAME_PATTERN = require('../plots/cartesian/constants').AX_NAME_PATTERN;
@@ -257,6 +258,8 @@ function _doPlot(gd, data, layout, config) {
                     'pointer-events': 'none'
                 });
         }
+
+        canvasLayer.ensure(gd);
 
         var plotGlPixelRatio = gd._context.plotGlPixelRatio;
         if (fullLayout._glcanvas) {

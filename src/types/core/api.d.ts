@@ -275,6 +275,23 @@ export function update(
 ): Promise<PlotlyHTMLElement>;
 
 /**
+ * Update `scattercanvas` data arrays and the layout `shapes` and
+ * `annotations`, then repaint the canvas layer. This skips the full
+ * plotly pipeline. If the update holds anything else, the call hands it
+ * to `update` instead.
+ *
+ * @param traceUpdate - Per-trace data arrays, for example `{y: [y0, y1]}`
+ * @param layoutUpdate - New `shapes` and/or `annotations` arrays
+ * @param traces - Trace index/indices `traceUpdate` applies to
+ */
+export function updateCanvas(
+    root: Root,
+    traceUpdate?: DataUpdate,
+    layoutUpdate?: LayoutUpdate,
+    traces?: number[] | number
+): Promise<PlotlyHTMLElement>;
+
+/**
  * Add one or more traces to an existing plot.
  *
  * @param traces - Trace(s) to add

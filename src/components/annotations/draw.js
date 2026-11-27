@@ -16,6 +16,8 @@ var dragElement = require('../dragelement');
 var arrayEditor = require('../../plot_api/plot_template').arrayEditor;
 
 var drawArrowHead = require('./draw_arrow_head');
+const { calcPosition, clipArrowTail } = require('./calc_position');
+const canvasLayer = require('../../plots/cartesian/canvas_layer');
 
 // Annotations are stored in gd.layout.annotations, an array of objects
 // index can point to one item in this array,
@@ -39,6 +41,7 @@ function draw(gd) {
     var fullLayout = gd._fullLayout;
 
     fullLayout._infolayer.selectAll('.annotation').remove();
+    if(canvasLayer.hasCanvas(gd)) canvasLayer.requestRepaint(gd);
 
     for(var i = 0; i < fullLayout.annotations.length; i++) {
         if(fullLayout.annotations[i].visible) {
@@ -131,8 +134,17 @@ function drawRaw(gd, options, index, subplotId, xa, ya) {
 
     // this annotation is gone - quit now after deleting it
     // TODO: use d3 idioms instead of deleting and redrawing every time
+    if(!subplotId && canvasLayer.hasCanvas(gd)) canvasLayer.requestRepaint(gd);
+
     if(!options._input || options.visible === false) {
         d3.selectAll('#' + annClipID).remove();
+        return;
+    }
+
+    if(!subplotId && canvasLayer.isCanvasAnnotation(gd, options)) {
+        d3.selectAll('#' + annClipID).remove();
+        // the canvas layer paints it, but autorange still needs its paddings
+        canvasLayer.layoutAnnotation(gd, options, xa, ya);
         return;
     }
 
@@ -282,166 +294,7 @@ function drawRaw(gd, options, index, subplotId, xa, ya) {
         var outerWidth = Math.round(annWidth + 2 * borderfull);
         var outerHeight = Math.round(annHeight + 2 * borderfull);
 
-        function shiftFraction(v, anchor) {
-            if(anchor === 'auto') {
-                if(v < 1 / 3) anchor = 'left';
-                else if(v > 2 / 3) anchor = 'right';
-                else anchor = 'center';
-            }
-            return {
-                center: 0,
-                middle: 0,
-                left: 0.5,
-                bottom: -0.5,
-                right: -0.5,
-                top: 0.5
-            }[anchor];
-        }
-
-        var annotationIsOffscreen = false;
-        var letters = ['x', 'y'];
-
-        for(var i = 0; i < letters.length; i++) {
-            var axLetter = letters[i];
-            var axRef = options[axLetter + 'ref'] || axLetter;
-            var tailRef = options['a' + axLetter + 'ref'];
-            var ax = {x: xa, y: ya}[axLetter];
-            var dimAngle = (textangle + (axLetter === 'x' ? 0 : -90)) * Math.PI / 180;
-            // note that these two can be either positive or negative
-            var annSizeFromWidth = outerWidth * Math.cos(dimAngle);
-            var annSizeFromHeight = outerHeight * Math.sin(dimAngle);
-            // but this one is the positive total size
-            var annSize = Math.abs(annSizeFromWidth) + Math.abs(annSizeFromHeight);
-            var anchor = options[axLetter + 'anchor'];
-            var overallShift = options[axLetter + 'shift'] * (axLetter === 'x' ? 1 : -1);
-            var posPx = annPosPx[axLetter];
-            var basePx;
-            var textPadShift;
-            var alignPosition;
-            var autoAlignFraction;
-            var textShift;
-            var axRefType = Axes.getRefType(axRef);
-
-            /*
-             * calculate the *primary* pixel position
-             * which is the arrowhead if there is one,
-             * otherwise the text anchor point
-             */
-            if(ax && (axRefType !== 'domain')) {
-                // check if annotation is off screen, to bypass DOM manipulations
-                var posFraction = ax.r2fraction(options[axLetter]);
-                if(posFraction < 0 || posFraction > 1) {
-                    if(tailRef === axRef) {
-                        posFraction = ax.r2fraction(options['a' + axLetter]);
-                        if(posFraction < 0 || posFraction > 1) {
-                            annotationIsOffscreen = true;
-                        }
-                    } else {
-                        annotationIsOffscreen = true;
-                    }
-                }
-                basePx = ax._offset + ax.r2p(options[axLetter]);
-                autoAlignFraction = 0.5;
-            } else {
-                var axRefTypeEqDomain = axRefType === 'domain';
-                if(axLetter === 'x') {
-                    alignPosition = options[axLetter];
-                    basePx = axRefTypeEqDomain ?
-                        ax._offset + ax._length * alignPosition :
-                        basePx = gs.l + gs.w * alignPosition;
-                } else {
-                    alignPosition = 1 - options[axLetter];
-                    basePx = axRefTypeEqDomain ?
-                        ax._offset + ax._length * alignPosition :
-                        basePx = gs.t + gs.h * alignPosition;
-                }
-                autoAlignFraction = options.showarrow ? 0.5 : alignPosition;
-            }
-
-            // now translate this into pixel positions of head, tail, and text
-            // as well as paddings for autorange
-            if(options.showarrow) {
-                posPx.head = basePx;
-
-                var arrowLength = options['a' + axLetter];
-
-                // with an arrow, the text rotates around the anchor point
-                textShift = annSizeFromWidth * shiftFraction(0.5, options.xanchor) -
-                    annSizeFromHeight * shiftFraction(0.5, options.yanchor);
-
-                if(tailRef === axRef) {
-                    // In the case tailRefType is 'domain' or 'paper', the arrow's
-                    // position is set absolutely, which is consistent with how
-                    // it behaves when its position is set in data ('range')
-                    // coordinates.
-                    var tailRefType = Axes.getRefType(tailRef);
-                    if(tailRefType === 'domain') {
-                        if(axLetter === 'y') {
-                            arrowLength = 1 - arrowLength;
-                        }
-                        posPx.tail = ax._offset + ax._length * arrowLength;
-                    } else if(tailRefType === 'paper') {
-                        if(axLetter === 'y') {
-                            arrowLength = 1 - arrowLength;
-                            posPx.tail = gs.t + gs.h * arrowLength;
-                        } else {
-                            posPx.tail = gs.l + gs.w * arrowLength;
-                        }
-                    } else {
-                        // assumed tailRef is range or paper referenced
-                        posPx.tail = ax._offset + ax.r2p(arrowLength);
-                    }
-                    // tail is range- or domain-referenced: autorange pads the
-                    // text in px from the tail
-                    textPadShift = textShift;
-                } else {
-                    posPx.tail = basePx + arrowLength;
-                    // tail is specified in px from head, so autorange also pads vs head
-                    textPadShift = textShift + arrowLength;
-                }
-
-                posPx.text = posPx.tail + textShift;
-
-                // constrain pixel/paper referenced so the draggers are at least
-                // partially visible
-                var maxPx = fullLayout[(axLetter === 'x') ? 'width' : 'height'];
-                if(axRef === 'paper') {
-                    posPx.head = Lib.constrain(posPx.head, 1, maxPx - 1);
-                }
-                if(tailRef === 'pixel') {
-                    var shiftPlus = -Math.max(posPx.tail - 3, posPx.text);
-                    var shiftMinus = Math.min(posPx.tail + 3, posPx.text) - maxPx;
-                    if(shiftPlus > 0) {
-                        posPx.tail += shiftPlus;
-                        posPx.text += shiftPlus;
-                    } else if(shiftMinus > 0) {
-                        posPx.tail -= shiftMinus;
-                        posPx.text -= shiftMinus;
-                    }
-                }
-
-                posPx.tail += overallShift;
-                posPx.head += overallShift;
-            } else {
-                // with no arrow, the text rotates and *then* we put the anchor
-                // relative to the new bounding box
-                textShift = annSize * shiftFraction(autoAlignFraction, anchor);
-                textPadShift = textShift;
-                posPx.text = basePx + textShift;
-            }
-
-            posPx.text += overallShift;
-            textShift += overallShift;
-            textPadShift += overallShift;
-
-            // padplus/minus are used by autorange
-            options['_' + axLetter + 'padplus'] = (annSize / 2) + textPadShift;
-            options['_' + axLetter + 'padminus'] = (annSize / 2) - textPadShift;
-
-            // size/shift are used during dragging
-            options['_' + axLetter + 'size'] = annSize;
-            options['_' + axLetter + 'shift'] = textShift;
-        }
+        var annotationIsOffscreen = calcPosition(gd, options, xa, ya, outerWidth, outerHeight, annPosPx);
 
         if(annotationIsOffscreen) {
             annTextGroupInner.remove();
@@ -509,47 +362,15 @@ function drawRaw(gd, options, index, subplotId, xa, ya) {
             var textX = annPosPx.x.text + dx;
             var textY = annPosPx.y.text + dy;
 
-            // find the edge of the text box, where we'll start the arrow:
-            // create transform matrix to rotate the text box corners
-            var transform = Lib.rotationXYMatrix(textangle, textX, textY);
-            var applyTransform = Lib.apply2DTransform(transform);
-            var applyTransform2 = Lib.apply2DTransform2(transform);
-
-            // calculate and transform bounding box
             var width = +annTextBG.attr('width');
             var height = +annTextBG.attr('height');
-            var xLeft = textX - 0.5 * width;
-            var xRight = xLeft + width;
-            var yTop = textY - 0.5 * height;
-            var yBottom = yTop + height;
-            var edges = [
-                [xLeft, yTop, xLeft, yBottom],
-                [xLeft, yBottom, xRight, yBottom],
-                [xRight, yBottom, xRight, yTop],
-                [xRight, yTop, xLeft, yTop]
-            ].map(applyTransform2);
+            var tail = clipArrowTail(textangle, headX, headY, tailX, tailY, textX, textY, width, height);
+            // no line or arrow if the head is inside the text box
+            if(!tail) return;
+            tailX = tail.x;
+            tailY = tail.y;
 
-            // Remove the line if it ends inside the box.  Use ray
-            // casting for rotated boxes: see which edges intersect a
-            // line from the arrowhead to far away and reduce with xor
-            // to get the parity of the number of intersections.
-            if(edges.reduce(function(a, x) {
-                return a ^
-                    !!Lib.segmentsIntersect(headX, headY, headX + 1e6, headY + 1e6,
-                            x[0], x[1], x[2], x[3]);
-            }, false)) {
-                // no line or arrow - so quit drawArrow now
-                return;
-            }
-
-            edges.forEach(function(x) {
-                var p = Lib.segmentsIntersect(tailX, tailY, headX, headY,
-                            x[0], x[1], x[2], x[3]);
-                if(p) {
-                    tailX = p.x;
-                    tailY = p.y;
-                }
-            });
+            var applyTransform = Lib.apply2DTransform(Lib.rotationXYMatrix(textangle, textX, textY));
 
             var strokewidth = options.arrowwidth;
             var arrowColor = options.arrowcolor;

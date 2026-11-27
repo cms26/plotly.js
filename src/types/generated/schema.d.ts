@@ -34,7 +34,7 @@ export type TransitionEasing = 'linear' | 'quad' | 'cubic' | 'sin' | 'exp' | 'ci
 
 export type ToImageFormat = 'png' | 'jpeg' | 'webp' | 'svg' | 'full-json';
 
-export type TraceType = 'bar' | 'barpolar' | 'box' | 'candlestick' | 'carpet' | 'choropleth' | 'choroplethmap' | 'cone' | 'contour' | 'contourcarpet' | 'densitymap' | 'funnel' | 'funnelarea' | 'heatmap' | 'histogram' | 'histogram2d' | 'histogram2dcontour' | 'icicle' | 'image' | 'indicator' | 'isosurface' | 'mesh3d' | 'ohlc' | 'parcats' | 'parcoords' | 'pie' | 'quiver' | 'sankey' | 'scatter' | 'scatter3d' | 'scattercarpet' | 'scattergeo' | 'scattergl' | 'scattermap' | 'scatterpolar' | 'scatterpolargl' | 'scattersmith' | 'scatterternary' | 'splom' | 'streamtube' | 'sunburst' | 'surface' | 'table' | 'treemap' | 'violin' | 'volume' | 'waterfall';
+export type TraceType = 'bar' | 'barpolar' | 'box' | 'candlestick' | 'carpet' | 'choropleth' | 'choroplethmap' | 'cone' | 'contour' | 'contourcarpet' | 'densitymap' | 'funnel' | 'funnelarea' | 'heatmap' | 'histogram' | 'histogram2d' | 'histogram2dcontour' | 'icicle' | 'image' | 'indicator' | 'isosurface' | 'mesh3d' | 'ohlc' | 'parcats' | 'parcoords' | 'pie' | 'quiver' | 'sankey' | 'scatter' | 'scatter3d' | 'scattercanvas' | 'scattercarpet' | 'scattergeo' | 'scattergl' | 'scattermap' | 'scatterpolar' | 'scatterpolargl' | 'scattersmith' | 'scatterternary' | 'splom' | 'streamtube' | 'sunburst' | 'surface' | 'table' | 'treemap' | 'violin' | 'volume' | 'waterfall';
 
 /** @deprecated Renamed to TraceType. */
 export type PlotType = TraceType;
@@ -80,6 +80,55 @@ export interface Domain {
      * @default [0,1]
      */
     y?: [number, number];
+}
+
+export interface ErrorX {
+    /** Sets the data corresponding the length of each error bar. Values are plotted relative to the underlying data. */
+    array?: Datum[] | Datum[][] | TypedArray;
+    /** Sets the data corresponding the length of each error bar in the bottom (left) direction for vertical (horizontal) bars Values are plotted relative to the underlying data. */
+    arrayminus?: Datum[] | Datum[][] | TypedArray;
+    /** Sets the stroke color of the error bars. */
+    color?: Color;
+    copy_ystyle?: boolean;
+    /** Determines whether or not the error bars have the same length in both direction (top/bottom for vertical bars, left/right for horizontal bars. */
+    symmetric?: boolean;
+    /**
+     * Sets the thickness (in px) of the error bars.
+     * @default 2
+     * Minimum: 0
+     */
+    thickness?: number;
+    /**
+     * @default 0
+     * Minimum: 0
+     */
+    traceref?: number;
+    /**
+     * @default 0
+     * Minimum: 0
+     */
+    tracerefminus?: number;
+    /** Determines the rule used to generate the error bars. If *constant*, the bar lengths are of a constant value. Set this constant in `value`. If *percent*, the bar lengths correspond to a percentage of underlying data. Set this percentage in `value`. If *sqrt*, the bar lengths correspond to the square of the underlying data. If *data*, the bar lengths are set with data set `array`. */
+    type?: 'percent' | 'constant' | 'sqrt' | 'data';
+    /**
+     * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars.
+     * @default 10
+     * Minimum: 0
+     */
+    value?: number;
+    /**
+     * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars in the bottom (left) direction for vertical (horizontal) bars
+     * @default 10
+     * Minimum: 0
+     */
+    valueminus?: number;
+    /** Determines whether or not this set of error bars is visible. */
+    visible?: boolean;
+    /**
+     * Sets the width (in px) of the cross-bar at both ends of the error bars.
+     * Minimum: 0
+     */
+    width?: number;
 }
 
 export interface Font {
@@ -772,54 +821,7 @@ export interface BarData {
      * @default 1
      */
     dy?: number;
-    error_x?: {
-        /** Sets the data corresponding the length of each error bar. Values are plotted relative to the underlying data. */
-        array?: Datum[] | Datum[][] | TypedArray;
-        /** Sets the data corresponding the length of each error bar in the bottom (left) direction for vertical (horizontal) bars Values are plotted relative to the underlying data. */
-        arrayminus?: Datum[] | Datum[][] | TypedArray;
-        /** Sets the stroke color of the error bars. */
-        color?: Color;
-        copy_ystyle?: boolean;
-        /** Determines whether or not the error bars have the same length in both direction (top/bottom for vertical bars, left/right for horizontal bars. */
-        symmetric?: boolean;
-        /**
-         * Sets the thickness (in px) of the error bars.
-         * @default 2
-         * Minimum: 0
-         */
-        thickness?: number;
-        /**
-         * @default 0
-         * Minimum: 0
-         */
-        traceref?: number;
-        /**
-         * @default 0
-         * Minimum: 0
-         */
-        tracerefminus?: number;
-        /** Determines the rule used to generate the error bars. If *constant*, the bar lengths are of a constant value. Set this constant in `value`. If *percent*, the bar lengths correspond to a percentage of underlying data. Set this percentage in `value`. If *sqrt*, the bar lengths correspond to the square of the underlying data. If *data*, the bar lengths are set with data set `array`. */
-        type?: 'percent' | 'constant' | 'sqrt' | 'data';
-        /**
-         * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars.
-         * @default 10
-         * Minimum: 0
-         */
-        value?: number;
-        /**
-         * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars in the bottom (left) direction for vertical (horizontal) bars
-         * @default 10
-         * Minimum: 0
-         */
-        valueminus?: number;
-        /** Determines whether or not this set of error bars is visible. */
-        visible?: boolean;
-        /**
-         * Sets the width (in px) of the cross-bar at both ends of the error bars.
-         * Minimum: 0
-         */
-        width?: number;
-    };
+    error_x?: ErrorX;
     error_y?: _internal.ErrorY;
     /**
      * Determines what trace information appears on hover. If `none` or `skip` are set, no information is displayed upon hovering. But, if `none` is set, click and hover events are still fired.
@@ -4129,54 +4131,7 @@ export interface HistogramData {
     };
     /** Assigns extra data each datum. This may be useful when listening to hover, click and selection events. Note that, *scatter* traces also appends customdata items in the markers DOM elements */
     customdata?: Datum[] | Datum[][] | TypedArray;
-    error_x?: {
-        /** Sets the data corresponding the length of each error bar. Values are plotted relative to the underlying data. */
-        array?: Datum[] | Datum[][] | TypedArray;
-        /** Sets the data corresponding the length of each error bar in the bottom (left) direction for vertical (horizontal) bars Values are plotted relative to the underlying data. */
-        arrayminus?: Datum[] | Datum[][] | TypedArray;
-        /** Sets the stroke color of the error bars. */
-        color?: Color;
-        copy_ystyle?: boolean;
-        /** Determines whether or not the error bars have the same length in both direction (top/bottom for vertical bars, left/right for horizontal bars. */
-        symmetric?: boolean;
-        /**
-         * Sets the thickness (in px) of the error bars.
-         * @default 2
-         * Minimum: 0
-         */
-        thickness?: number;
-        /**
-         * @default 0
-         * Minimum: 0
-         */
-        traceref?: number;
-        /**
-         * @default 0
-         * Minimum: 0
-         */
-        tracerefminus?: number;
-        /** Determines the rule used to generate the error bars. If *constant*, the bar lengths are of a constant value. Set this constant in `value`. If *percent*, the bar lengths correspond to a percentage of underlying data. Set this percentage in `value`. If *sqrt*, the bar lengths correspond to the square of the underlying data. If *data*, the bar lengths are set with data set `array`. */
-        type?: 'percent' | 'constant' | 'sqrt' | 'data';
-        /**
-         * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars.
-         * @default 10
-         * Minimum: 0
-         */
-        value?: number;
-        /**
-         * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars in the bottom (left) direction for vertical (horizontal) bars
-         * @default 10
-         * Minimum: 0
-         */
-        valueminus?: number;
-        /** Determines whether or not this set of error bars is visible. */
-        visible?: boolean;
-        /**
-         * Sets the width (in px) of the cross-bar at both ends of the error bars.
-         * Minimum: 0
-         */
-        width?: number;
-    };
+    error_x?: ErrorX;
     error_y?: _internal.ErrorY;
     /**
      * Specifies the binning function used for this histogram trace. If *count*, the histogram values are computed by counting the number of values lying inside each bin. If *sum*, *avg*, *min*, *max*, the histogram values are computed using the sum, the average, the minimum or the maximum of the values lying inside each bin respectively.
@@ -7141,54 +7096,7 @@ export interface ScatterData {
      * @default 1
      */
     dy?: number;
-    error_x?: {
-        /** Sets the data corresponding the length of each error bar. Values are plotted relative to the underlying data. */
-        array?: Datum[] | Datum[][] | TypedArray;
-        /** Sets the data corresponding the length of each error bar in the bottom (left) direction for vertical (horizontal) bars Values are plotted relative to the underlying data. */
-        arrayminus?: Datum[] | Datum[][] | TypedArray;
-        /** Sets the stroke color of the error bars. */
-        color?: Color;
-        copy_ystyle?: boolean;
-        /** Determines whether or not the error bars have the same length in both direction (top/bottom for vertical bars, left/right for horizontal bars. */
-        symmetric?: boolean;
-        /**
-         * Sets the thickness (in px) of the error bars.
-         * @default 2
-         * Minimum: 0
-         */
-        thickness?: number;
-        /**
-         * @default 0
-         * Minimum: 0
-         */
-        traceref?: number;
-        /**
-         * @default 0
-         * Minimum: 0
-         */
-        tracerefminus?: number;
-        /** Determines the rule used to generate the error bars. If *constant*, the bar lengths are of a constant value. Set this constant in `value`. If *percent*, the bar lengths correspond to a percentage of underlying data. Set this percentage in `value`. If *sqrt*, the bar lengths correspond to the square of the underlying data. If *data*, the bar lengths are set with data set `array`. */
-        type?: 'percent' | 'constant' | 'sqrt' | 'data';
-        /**
-         * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars.
-         * @default 10
-         * Minimum: 0
-         */
-        value?: number;
-        /**
-         * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars in the bottom (left) direction for vertical (horizontal) bars
-         * @default 10
-         * Minimum: 0
-         */
-        valueminus?: number;
-        /** Determines whether or not this set of error bars is visible. */
-        visible?: boolean;
-        /**
-         * Sets the width (in px) of the cross-bar at both ends of the error bars.
-         * Minimum: 0
-         */
-        width?: number;
-    };
+    error_x?: ErrorX;
     error_y?: _internal.ErrorY;
     /** Sets the area to fill with a solid color. Defaults to *none* unless this trace is stacked, then it gets *tonexty* (*tonextx*) if `orientation` is *v* (*h*) Use with `fillcolor` if not *none*. *tozerox* and *tozeroy* fill to x=0 and y=0 respectively. *tonextx* and *tonexty* fill between the endpoints of this trace and the endpoints of the trace before it, connecting those endpoints with straight lines (to make a stacked area graph); if there is no trace before it, they behave like *tozerox* and *tozeroy*. *toself* connects the endpoints of the trace (or each segment of the trace if it has gaps) into a closed shape. *tonext* fills the space between two traces if one completely encloses the other (eg consecutive contour lines), and behaves like *toself* if there is no trace before it. *tonext* should not be used if one trace does not enclose the other. Traces in a `stackgroup` will only fill to (or be filled to) other traces in the same group. With multiple `stackgroup`s or some traces stacked and some not, if fill-linked traces are not already consecutive, the later ones will be pushed down in the drawing order. */
     fill?: 'none' | 'tozeroy' | 'tozerox' | 'tonexty' | 'tonextx' | 'toself' | 'tonext';
@@ -7930,6 +7838,250 @@ export interface Scatter3dData {
     zhoverformat?: string;
 }
 
+export interface ScattercanvasData {
+    /**
+     * Determines whether or not markers and text nodes are clipped about the subplot axes. To show markers and text nodes above axis lines and tick labels, make sure to set `xaxis.layer` and `yaxis.layer` to *below traces*.
+     * @default true
+     */
+    cliponaxis?: boolean;
+    /**
+     * Determines whether or not gaps (i.e. {nan} or missing values) in the provided data arrays are connected.
+     * @default false
+     */
+    connectgaps?: boolean;
+    /** Assigns extra data each datum. This may be useful when listening to hover, click and selection events. Note that, *scatter* traces also appends customdata items in the markers DOM elements */
+    customdata?: Datum[] | Datum[][] | TypedArray;
+    /**
+     * Sets the x coordinate step. See `x0` for more info.
+     * @default 1
+     */
+    dx?: number;
+    /**
+     * Sets the y coordinate step. See `y0` for more info.
+     * @default 1
+     */
+    dy?: number;
+    error_x?: ErrorX;
+    error_y?: _internal.ErrorY;
+    /** Sets the area to fill with a solid color. Defaults to *none* unless this trace is stacked, then it gets *tonexty* (*tonextx*) if `orientation` is *v* (*h*) Use with `fillcolor` if not *none*. *tozerox* and *tozeroy* fill to x=0 and y=0 respectively. *tonextx* and *tonexty* fill between the endpoints of this trace and the endpoints of the trace before it, connecting those endpoints with straight lines (to make a stacked area graph); if there is no trace before it, they behave like *tozerox* and *tozeroy*. *toself* connects the endpoints of the trace (or each segment of the trace if it has gaps) into a closed shape. *tonext* fills the space between two traces if one completely encloses the other (eg consecutive contour lines), and behaves like *toself* if there is no trace before it. *tonext* should not be used if one trace does not enclose the other. Traces in a `stackgroup` will only fill to (or be filled to) other traces in the same group. With multiple `stackgroup`s or some traces stacked and some not, if fill-linked traces are not already consecutive, the later ones will be pushed down in the drawing order. */
+    fill?: 'none' | 'tozeroy' | 'tozerox' | 'tonexty' | 'tonextx' | 'toself' | 'tonext';
+    /** Sets the fill color. Defaults to a half-transparent variant of the line color, marker color, or marker line color, whichever is available. If fillgradient is specified, fillcolor is ignored except for setting the background color of the hover label, if any. */
+    fillcolor?: Color;
+    /**
+     * Determines what trace information appears on hover. If `none` or `skip` are set, no information is displayed upon hovering. But, if `none` is set, click and hover events are still fired.
+     * @default 'all'
+     */
+    hoverinfo?: 'x' | 'y' | 'z' | 'text' | 'name' | 'all' | 'none' | 'skip' | (string & {}) | ('x' | 'y' | 'z' | 'text' | 'name' | 'all' | 'none' | 'skip' | (string & {}))[];
+    hoverlabel?: HoverLabel;
+    /** Template string used for rendering the information that appear on hover box. Note that this will override `hoverinfo`. Variables are inserted using %{variable}, for example "y: %{y}" as well as %{xother}, {%_xother}, {%_xother_}, {%xother_}. When showing info for several points, *xother* will be added to those with different x positions from the first point. An underscore before or after *(x|y)other* will add a space on that side, only when this field is shown. Numbers are formatted using d3-format's syntax %{variable:d3-format}, for example "Price: %{y:$.2f}". https://github.com/d3/d3-format/tree/v1.4.5#d3-format for details on the formatting syntax. Dates are formatted using d3-time-format's syntax %{variable|d3-time-format}, for example "Day: %{2019-01-01|%A}". https://github.com/d3/d3-time-format/tree/v2.2.3#locale_format for details on the date formatting syntax. Variables that can't be found will be replaced with the specifier. For example, a template of "data: %{x}, %{y}" will result in a value of "data: 1, %{y}" if x is 1 and y is missing. Variables with an undefined value will be replaced with the fallback value. The variables available in `hovertemplate` are the ones emitted as event data described at this link https://plotly.com/javascript/plotlyjs-events/#event-data. Additionally, all attributes that can be specified per-point (the ones that are `arrayOk: true`) are available.  Anything contained in tag `<extra>` is displayed in the secondary box, for example `<extra>%{fullData.name}</extra>`. To hide the secondary box completely, use an empty tag `<extra></extra>`. */
+    hovertemplate?: string | string[];
+    /**
+     * Fallback string that's displayed when a variable referenced in a template is missing. If the boolean value 'false' is passed in, the specifier with the missing variable will be displayed.
+     * @default '-'
+     */
+    hovertemplatefallback?: any;
+    /** Sets hover text elements associated with each (x,y) pair. If a single string, the same string appears over all the data points. If an array of string, the items are mapped in order to the this trace's (x,y) coordinates. To be seen, trace `hoverinfo` must contain a *text* flag. */
+    hovertext?: string | string[];
+    /** Assigns id labels to each datum. These ids for object constancy of data points during animation. Should be an array of strings, not numbers or any other type. */
+    ids?: Datum[] | Datum[][] | TypedArray;
+    /**
+     * Sets the reference to a legend to show this trace in. References to these legends are *legend*, *legend2*, *legend3*, etc. Settings for these legends are set in the layout, under `layout.legend`, `layout.legend2`, etc.
+     * @default 'legend'
+     */
+    legend?: string;
+    /** Sets the legend group for this trace. Traces and shapes part of the same legend group hide/show at the same time when toggling legend items. */
+    legendgroup?: string;
+    legendgrouptitle?: LegendGroupTitle;
+    /**
+     * Sets the legend rank for this trace. Items and groups with smaller ranks are presented on top/left side while with *reversed* `legend.traceorder` they are on bottom/right side. The default legendrank is 1000, so that you can use ranks less than 1000 to place certain items before all unranked items, and ranks greater than 1000 to go after all unranked items. When having unranked or equal rank items shapes would be displayed after traces i.e. according to their order in data and layout.
+     * @default 1000
+     */
+    legendrank?: number;
+    /**
+     * Sets the width (in px or fraction) of the legend for this trace.
+     * Minimum: 0
+     */
+    legendwidth?: number;
+    line?: {
+        /** Sets the line color. */
+        color?: Color;
+        /**
+         * Sets the dash style of lines. Set to a dash type string (*solid*, *dot*, *dash*, *longdash*, *dashdot*, or *longdashdot*) or a dash length list in px (eg *5px,10px,2px,2px*).
+         * @default 'solid'
+         */
+        dash?: Dash;
+        /**
+         * Determines the line shape. With *spline* the lines are drawn using spline interpolation. The other available values correspond to step-wise line shapes.
+         * @default 'linear'
+         */
+        shape?: 'linear' | 'spline' | 'hv' | 'vh' | 'hvh' | 'vhv';
+        /**
+         * Simplifies lines by removing nearly-collinear points. When transitioning lines, it may be desirable to disable this so that the number of points along the resulting SVG path is unaffected.
+         * @default true
+         */
+        simplify?: boolean;
+        /**
+         * Has an effect only if `shape` is set to *spline* Sets the amount of smoothing. *0* corresponds to no smoothing (equivalent to a *linear* shape).
+         * @default 1
+         * Range: [0, 1.3]
+         */
+        smoothing?: number;
+        /**
+         * Sets the line width (in px).
+         * @default 2
+         * Minimum: 0
+         */
+        width?: number;
+    };
+    marker?: _internal.Marker;
+    /** Assigns extra meta information associated with this trace that can be used in various text attributes. Attributes such as trace `name`, graph, axis and colorbar `title.text`, annotation `text` `rangeselector`, `updatemenues` and `sliders` `label` text all support `meta`. To access the trace `meta` values in an attribute in the same trace, simply use `%{meta[i]}` where `i` is the index or key of the `meta` item in question. To access trace `meta` in layout attributes, use `%{data[n[.meta[i]}` where `i` is the index or key of the `meta` and `n` is the trace index. */
+    meta?: any;
+    /** Determines the drawing mode for this scatter trace. If the provided `mode` includes *text* then the `text` elements appear at the coordinates. Otherwise, the `text` elements appear on hover. If there are less than 20 points, then the default is *lines+markers*. Otherwise, *lines*. */
+    mode?: 'lines' | 'markers' | 'text' | 'none' | (string & {});
+    /** Sets the trace name. The trace name appears as the legend item and on hover. */
+    name?: string;
+    /**
+     * Sets the opacity of the trace.
+     * @default 1
+     * Range: [0, 1]
+     */
+    opacity?: number;
+    selected?: {
+        marker?: {
+            /** Sets the marker color of selected points. */
+            color?: Color;
+            /**
+             * Sets the marker opacity of selected points.
+             * Range: [0, 1]
+             */
+            opacity?: number;
+            /**
+             * Sets the marker size of selected points.
+             * Minimum: 0
+             */
+            size?: number;
+        };
+        textfont?: Font;
+    };
+    /** Array containing integer indices of selected points. Has an effect only for traces that support selections. Note that an empty array means an empty selection where the `unselected` are turned on for all points, whereas, any other non-array values means no selection all where the `selected` and `unselected` styles have no effect. */
+    selectedpoints?: any;
+    /**
+     * Determines whether or not an item corresponding to this trace is shown in the legend.
+     * @default true
+     */
+    showlegend?: boolean;
+    /** Sets text elements associated with each (x,y) pair. If a single string, the same string appears over all the data points. If an array of string, the items are mapped in order to the this trace's (x,y) coordinates. If trace `hoverinfo` contains a *text* flag and *hovertext* is not set, these elements will be seen in the hover labels. */
+    text?: string | string[];
+    /** Sets the text font. */
+    textfont?: FontArray;
+    /**
+     * Sets the positions of the `text` elements with respects to the (x,y) coordinates.
+     * @default 'middle center'
+     */
+    textposition?: 'top left' | 'top center' | 'top right' | 'middle left' | 'middle center' | 'middle right' | 'bottom left' | 'bottom center' | 'bottom right' | ('top left' | 'top center' | 'top right' | 'middle left' | 'middle center' | 'middle right' | 'bottom left' | 'bottom center' | 'bottom right')[];
+    /** Template string used for rendering the information text that appears on points. Note that this will override `textinfo`. Variables are inserted using %{variable}, for example "y: %{y}". Numbers are formatted using d3-format's syntax %{variable:d3-format}, for example "Price: %{y:$.2f}". https://github.com/d3/d3-format/tree/v1.4.5#d3-format for details on the formatting syntax. Dates are formatted using d3-time-format's syntax %{variable|d3-time-format}, for example "Day: %{2019-01-01|%A}". https://github.com/d3/d3-time-format/tree/v2.2.3#locale_format for details on the date formatting syntax. Variables that can't be found will be replaced with the specifier. For example, a template of "data: %{x}, %{y}" will result in a value of "data: 1, %{y}" if x is 1 and y is missing. Variables with an undefined value will be replaced with the fallback value. All attributes that can be specified per-point (the ones that are `arrayOk: true`) are available.  */
+    texttemplate?: string | string[];
+    /**
+     * Fallback string that's displayed when a variable referenced in a template is missing. If the boolean value 'false' is passed in, the specifier with the missing variable will be displayed.
+     * @default '-'
+     */
+    texttemplatefallback?: any;
+    type?: 'scattercanvas';
+    /** Assign an id to this trace, Use this to provide object constancy between traces during animations and transitions. */
+    uid?: string;
+    /** Controls persistence of some user-driven changes to the trace: `constraintrange` in `parcoords` traces, as well as some `editable: true` modifications such as `name` and `colorbar.title`. Defaults to `layout.uirevision`. Note that other user-driven trace attribute changes are controlled by `layout` attributes: `trace.visible` is controlled by `layout.legend.uirevision`, `selectedpoints` is controlled by `layout.selectionrevision`, and `colorbar.(x|y)` (accessible with `config: {editable: true}`) is controlled by `layout.editrevision`. Trace changes are tracked by `uid`, which only falls back on trace index if no `uid` is provided. So if your app can add/remove traces before the end of the `data` array, such that the same trace has a different index, you can still preserve user-driven changes if you give each trace a `uid` that stays with it as it moves. */
+    uirevision?: any;
+    unselected?: {
+        marker?: {
+            /** Sets the marker color of unselected points, applied only when a selection exists. */
+            color?: Color;
+            /**
+             * Sets the marker opacity of unselected points, applied only when a selection exists.
+             * Range: [0, 1]
+             */
+            opacity?: number;
+            /**
+             * Sets the marker size of unselected points, applied only when a selection exists.
+             * Minimum: 0
+             */
+            size?: number;
+        };
+        textfont?: Font;
+    };
+    /**
+     * Determines whether or not this trace is visible. If *legendonly*, the trace is not drawn, but can appear as a legend item (provided that the legend itself is visible).
+     * @default true
+     */
+    visible?: true | false | 'legendonly';
+    /** Sets the x coordinates. */
+    x?: Datum[] | Datum[][] | TypedArray;
+    /**
+     * Alternate to `x`. Builds a linear space of x coordinates. Use with `dx` where `x0` is the starting coordinate and `dx` the step.
+     * @default 0
+     */
+    x0?: any;
+    /**
+     * Sets a reference between this trace's x coordinates and a 2D cartesian x axis. If *x* (the default value), the x coordinates refer to `layout.xaxis`. If *x2*, the x coordinates refer to `layout.xaxis2`, and so on.
+     * @default 'x'
+     */
+    xaxis?: string;
+    /**
+     * Sets the calendar system to use with `x` date data.
+     * @default 'gregorian'
+     */
+    xcalendar?: Calendar;
+    /** Sets the hover text formatting rule for `x` using d3 formatting mini-languages which are very similar to those in Python. For numbers, see: https://github.com/d3/d3-format/tree/v1.4.5#d3-format. And for dates see: https://github.com/d3/d3-time-format/tree/v2.2.3#locale_format. We add two items to d3's date formatter: *%h* for half of the year as a decimal number as well as *%{n}f* for fractional seconds with n digits. For example, *2016-10-13 09:15:23.456* with tickformat *%H~%M~%S.%2f* would display *09~15~23.46*By default the values are formatted using `xaxis.hoverformat`. */
+    xhoverformat?: string;
+    /**
+     * Only relevant when the axis `type` is *date*. Sets the period positioning in milliseconds or *M<n>* on the x axis. Special values in the form of *M<n>* could be used to declare the number of months. In this case `n` must be a positive integer.
+     * @default 0
+     */
+    xperiod?: any;
+    /** Only relevant when the axis `type` is *date*. Sets the base for period positioning in milliseconds or date string on the x0 axis. When `x0period` is round number of weeks, the `x0period0` by default would be on a Sunday i.e. 2000-01-02, otherwise it would be at 2000-01-01. */
+    xperiod0?: any;
+    /**
+     * Only relevant when the axis `type` is *date*. Sets the alignment of data points on the x axis.
+     * @default 'middle'
+     */
+    xperiodalignment?: 'start' | 'middle' | 'end';
+    /** Sets the y coordinates. */
+    y?: Datum[] | Datum[][] | TypedArray;
+    /**
+     * Alternate to `y`. Builds a linear space of y coordinates. Use with `dy` where `y0` is the starting coordinate and `dy` the step.
+     * @default 0
+     */
+    y0?: any;
+    /**
+     * Sets a reference between this trace's y coordinates and a 2D cartesian y axis. If *y* (the default value), the y coordinates refer to `layout.yaxis`. If *y2*, the y coordinates refer to `layout.yaxis2`, and so on.
+     * @default 'y'
+     */
+    yaxis?: string;
+    /**
+     * Sets the calendar system to use with `y` date data.
+     * @default 'gregorian'
+     */
+    ycalendar?: Calendar;
+    /** Sets the hover text formatting rule for `y` using d3 formatting mini-languages which are very similar to those in Python. For numbers, see: https://github.com/d3/d3-format/tree/v1.4.5#d3-format. And for dates see: https://github.com/d3/d3-time-format/tree/v2.2.3#locale_format. We add two items to d3's date formatter: *%h* for half of the year as a decimal number as well as *%{n}f* for fractional seconds with n digits. For example, *2016-10-13 09:15:23.456* with tickformat *%H~%M~%S.%2f* would display *09~15~23.46*By default the values are formatted using `yaxis.hoverformat`. */
+    yhoverformat?: string;
+    /**
+     * Only relevant when the axis `type` is *date*. Sets the period positioning in milliseconds or *M<n>* on the y axis. Special values in the form of *M<n>* could be used to declare the number of months. In this case `n` must be a positive integer.
+     * @default 0
+     */
+    yperiod?: any;
+    /** Only relevant when the axis `type` is *date*. Sets the base for period positioning in milliseconds or date string on the y0 axis. When `y0period` is round number of weeks, the `y0period0` by default would be on a Sunday i.e. 2000-01-02, otherwise it would be at 2000-01-01. */
+    yperiod0?: any;
+    /**
+     * Only relevant when the axis `type` is *date*. Sets the alignment of data points on the y axis.
+     * @default 'middle'
+     */
+    yperiodalignment?: 'start' | 'middle' | 'end';
+    /**
+     * Sets the layer on which this trace is displayed, relative to other SVG traces on the same subplot. SVG traces with higher `zorder` appear in front of those with lower `zorder`.
+     * @default 0
+     */
+    zorder?: number;
+}
+
 export interface ScattercarpetData {
     /** Sets the a-axis coordinates. */
     a?: Datum[] | Datum[][] | TypedArray;
@@ -8412,54 +8564,7 @@ export interface ScatterglData {
      * @default 1
      */
     dy?: number;
-    error_x?: {
-        /** Sets the data corresponding the length of each error bar. Values are plotted relative to the underlying data. */
-        array?: Datum[] | Datum[][] | TypedArray;
-        /** Sets the data corresponding the length of each error bar in the bottom (left) direction for vertical (horizontal) bars Values are plotted relative to the underlying data. */
-        arrayminus?: Datum[] | Datum[][] | TypedArray;
-        /** Sets the stroke color of the error bars. */
-        color?: Color;
-        copy_ystyle?: boolean;
-        /** Determines whether or not the error bars have the same length in both direction (top/bottom for vertical bars, left/right for horizontal bars. */
-        symmetric?: boolean;
-        /**
-         * Sets the thickness (in px) of the error bars.
-         * @default 2
-         * Minimum: 0
-         */
-        thickness?: number;
-        /**
-         * @default 0
-         * Minimum: 0
-         */
-        traceref?: number;
-        /**
-         * @default 0
-         * Minimum: 0
-         */
-        tracerefminus?: number;
-        /** Determines the rule used to generate the error bars. If *constant*, the bar lengths are of a constant value. Set this constant in `value`. If *percent*, the bar lengths correspond to a percentage of underlying data. Set this percentage in `value`. If *sqrt*, the bar lengths correspond to the square of the underlying data. If *data*, the bar lengths are set with data set `array`. */
-        type?: 'percent' | 'constant' | 'sqrt' | 'data';
-        /**
-         * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars.
-         * @default 10
-         * Minimum: 0
-         */
-        value?: number;
-        /**
-         * Sets the value of either the percentage (if `type` is set to *percent*) or the constant (if `type` is set to *constant*) corresponding to the lengths of the error bars in the bottom (left) direction for vertical (horizontal) bars
-         * @default 10
-         * Minimum: 0
-         */
-        valueminus?: number;
-        /** Determines whether or not this set of error bars is visible. */
-        visible?: boolean;
-        /**
-         * Sets the width (in px) of the cross-bar at both ends of the error bars.
-         * Minimum: 0
-         */
-        width?: number;
-    };
+    error_x?: ErrorX;
     error_y?: _internal.ErrorY;
     /**
      * Sets the area to fill with a solid color. Defaults to *none* unless this trace is stacked, then it gets *tonexty* (*tonextx*) if `orientation` is *v* (*h*) Use with `fillcolor` if not *none*. *tozerox* and *tozeroy* fill to x=0 and y=0 respectively. *tonextx* and *tonexty* fill between the endpoints of this trace and the endpoints of the trace before it, connecting those endpoints with straight lines (to make a stacked area graph); if there is no trace before it, they behave like *tozerox* and *tozeroy*. *toself* connects the endpoints of the trace (or each segment of the trace if it has gaps) into a closed shape. *tonext* fills the space between two traces if one completely encloses the other (eg consecutive contour lines), and behaves like *toself* if there is no trace before it. *tonext* should not be used if one trace does not enclose the other. Traces in a `stackgroup` will only fill to (or be filled to) other traces in the same group. With multiple `stackgroup`s or some traces stacked and some not, if fill-linked traces are not already consecutive, the later ones will be pushed down in the drawing order.
@@ -11830,6 +11935,7 @@ export type Data =
     | Partial<SankeyData>
     | Partial<ScatterData>
     | Partial<Scatter3dData>
+    | Partial<ScattercanvasData>
     | Partial<ScattercarpetData>
     | Partial<ScattergeoData>
     | Partial<ScatterglData>

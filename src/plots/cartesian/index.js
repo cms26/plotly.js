@@ -11,6 +11,7 @@ var getModuleCalcData = require('../get_data').getModuleCalcData;
 var axisIds = require('./axis_ids');
 var constants = require('./constants');
 var xmlnsNamespaces = require('../../constants/xmlns_namespaces');
+const canvasLayer = require('./canvas_layer');
 
 var ensureSingle = Lib.ensureSingle;
 
@@ -298,6 +299,9 @@ function plotOne(gd, plotinfo, cdSubplot, transitionOpts, makeOnCompleteCallback
         cdModule = getModuleCalcData(cdSubplot, _module)[0];
         _module.plot(gd, plotinfo, cdModule);
     }
+
+    // the canvas layer paints all its traces in one pass for the whole figure
+    if(canvasLayer.hasCanvas(gd)) canvasLayer.requestRepaint(gd);
 
     // stash "hot" selections for faster interaction on drag and scroll
     if(!gd._context.staticPlot) {
@@ -738,8 +742,9 @@ function removeSubplotExtras(subplotId, fullLayout) {
 exports.toSVG = function(gd) {
     var imageRoot = gd._fullLayout._glimages;
     var root = d3.select(gd).selectAll('.svg-container');
+    canvasLayer.flush(gd);
     var canvases = root.filter(function(d, i) {return i === root.size() - 1;})
-        .selectAll('.gl-canvas-context, .gl-canvas-focus');
+        .selectAll('.gl-canvas-context, .gl-canvas-focus, .' + canvasLayer.CLASS_NAME);
 
     function canvasToImage() {
         var canvas = this;

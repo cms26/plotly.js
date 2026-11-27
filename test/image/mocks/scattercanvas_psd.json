@@ -1,0 +1,109 @@
+{
+  "data": [
+    {
+      "type": "scattercanvas",
+      "name": "noise floor",
+      "x": [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+      "y": [-95, -94, -96, -95, -93, -95, -96, -94, -95, -96, -95],
+      "line": { "color": "#888", "dash": "dash", "width": 1 }
+    },
+    {
+      "type": "scattercanvas",
+      "name": "PSD",
+      "x": [0, 10, 20, 30, 35, 40, 45, 50, 60, 70, 72, 74, 80, 90, 100],
+      "y": [
+        -90, -89, -91, -88, -80, -61, -82, -90, -89, -84, -72, -85, -90, -89,
+        -91
+      ],
+      "fill": "tonexty",
+      "fillcolor": "rgba(31,119,180,0.25)",
+      "line": { "color": "#1f77b4", "width": 1.5 }
+    },
+    {
+      "type": "scattercanvas",
+      "name": "detections",
+      "x": [10, 20, 30, 40, 50, 60],
+      "y": [-60, -55, -65, -50, -58, -62],
+      "mode": "markers+text",
+      "text": ["A", "B", "C", "D", "E", "F"],
+      "textposition": "top center",
+      "marker": {
+        "size": [8, 12, 10, 14, 9, 11],
+        "color": [1, 2, 3, 4, 5, 6],
+        "colorscale": "Viridis",
+        "symbol": [
+          "circle",
+          "square",
+          "diamond",
+          "triangle-up",
+          "x",
+          "circle-open"
+        ],
+        "line": { "width": 1, "color": "#333" }
+      },
+      "error_y": { "type": "constant", "value": 3, "color": "#d62728" }
+    },
+    {
+      "type": "scattercanvas",
+      "name": "steps",
+      "x": [5, 15, 25, 35, 45],
+      "y": [-40, -45, -42, -48, -44],
+      "mode": "lines+markers",
+      "line": { "shape": "hv", "color": "#2ca02c" }
+    }
+  ],
+  "layout": {
+    "width": 700,
+    "height": 420,
+    "title": { "text": "scattercanvas with shapes and annotations" },
+    "xaxis": { "title": { "text": "Frequency (MHz)" } },
+    "yaxis": { "title": { "text": "dBm" } },
+    "shapes": [
+      {
+        "type": "rect",
+        "x0": 20,
+        "x1": 28,
+        "y0": 0,
+        "y1": 1,
+        "yref": "paper",
+        "fillcolor": "rgba(255,0,0,0.15)",
+        "line": { "width": 0 },
+        "label": {
+          "text": "lockout",
+          "textposition": "top center",
+          "font": { "size": 11, "color": "#a00" }
+        }
+      },
+      {
+        "type": "line",
+        "x0": 0,
+        "x1": 100,
+        "y0": -70,
+        "y1": -70,
+        "layer": "above",
+        "line": { "color": "black", "width": 1, "dash": "dot" }
+      }
+    ],
+    "annotations": [
+      {
+        "x": 40,
+        "y": -61,
+        "text": "peak 1<br><b>-61 dBm</b>",
+        "ax": 40,
+        "ay": -40,
+        "bgcolor": "white",
+        "bordercolor": "#444",
+        "borderwidth": 1
+      },
+      {
+        "x": 72,
+        "y": -72,
+        "text": "jammer",
+        "arrowhead": 2,
+        "ax": -30,
+        "ay": 30,
+        "font": { "color": "red" }
+      }
+    ]
+  }
+}

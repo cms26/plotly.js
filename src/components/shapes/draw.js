@@ -14,6 +14,7 @@ var clearOutlineControllers = require('./handle_outline').clearOutlineController
 
 var Color = require('../color');
 var Drawing = require('../drawing');
+const canvasLayer = require('../../plots/cartesian/canvas_layer');
 var arrayEditor = require('../../plot_api/plot_template').arrayEditor;
 
 var dragElement = require('../dragelement');
@@ -57,6 +58,8 @@ function draw(gd) {
         }
     }
 
+    if (canvasLayer.hasCanvas(gd)) canvasLayer.requestRepaint(gd);
+
     for (var i = 0; i < fullLayout.shapes.length; i++) {
         if (fullLayout.shapes[i].visible === true) {
             drawOne(gd, i);
@@ -85,9 +88,13 @@ function drawOne(gd, index) {
     var options = o.options;
     var plotinfo = o.plotinfo;
 
+    if (canvasLayer.hasCanvas(gd)) canvasLayer.requestRepaint(gd);
+
     // this shape is gone - quit now after deleting it
     // TODO: use d3 idioms instead of deleting and redrawing every time
     if (!options._input || options.visible !== true) return;
+
+    if (canvasLayer.isCanvasShape(gd, options)) return;
 
     const isMultiAxisShape = Array.isArray(options.xref) || Array.isArray(options.yref);
 
@@ -240,7 +247,7 @@ function setClipPath(shapePath, gd, shapeOptions) {
     // For multi-axis shapes, create a custom clip path from axis bounds
     if (Array.isArray(xref) || Array.isArray(yref)) {
         const clipId = 'clip' + gd._fullLayout._uid + 'shape' + shapeOptions._index;
-        const rect = getMultiAxisClipRect(gd, xref, yref);
+        const rect = helpers.getMultiAxisClipRect(gd, xref, yref);
 
         Lib.ensureSingleById(gd._fullLayout._clips, 'clipPath', clipId, function (s) {
             s.append('rect');
@@ -253,34 +260,6 @@ function setClipPath(shapePath, gd, shapeOptions) {
         const clipAxes = (xref + yref).replace(/paper/g, '').replace(/[xyz][0-9]* *domain/g, '');
         Drawing.setClipUrl(shapePath, clipAxes ? 'clip' + gd._fullLayout._uid + clipAxes : null, gd);
     }
-}
-
-function getMultiAxisClipRect(gd, xref, yref) {
-    const gs = gd._fullLayout._size;
-
-    function getBounds(refs, isVertical) {
-        // Retrieve all existing axes from the references
-        const axes = (Array.isArray(refs) ? refs : [refs]).map((r) => Axes.getFromId(gd, r)).filter(Boolean);
-
-        // If no valid axes, return the bounds of the larger plot area
-        if (!axes.length) {
-            return isVertical ? [gs.t, gs.t + gs.h] : [gs.l, gs.l + gs.w];
-        }
-
-        // Otherwise, we find all find and return the smallest start point
-        // and largest end point to be used as the clip bounds
-        const startBounds = axes.map(function (ax) {
-            return ax._offset;
-        });
-        const endBounds = axes.map(function (ax) {
-            return ax._offset + ax._length;
-        });
-        return [Math.min(...startBounds), Math.max(...endBounds)];
-    }
-
-    const xb = getBounds(xref, false);
-    const yb = getBounds(yref, true);
-    return { x: xb[0], y: yb[0], width: xb[1] - xb[0], height: yb[1] - yb[0] };
 }
 
 function setupDragElement(gd, shapePath, shapeOptions, index, shapeLayer, editHelpers) {

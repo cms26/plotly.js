@@ -50,6 +50,7 @@ var multipleHoverPoints = {
 var cartesianScatterPoints = {
     scatter: true,
     scattergl: true,
+    scattercanvas: true,
     splom: true
 };
 

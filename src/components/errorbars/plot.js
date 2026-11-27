@@ -160,3 +160,5 @@ function errorCoords(d, xa, ya) {
 
     return out;
 }
+
+module.exports.errorCoords = errorCoords;

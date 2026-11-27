@@ -1,0 +1,34 @@
+'use strict';
+
+const scatter = require('../scatter');
+const canvasLayer = require('../../plots/cartesian/canvas_layer');
+
+module.exports = {
+    moduleType: 'trace',
+    name: 'scattercanvas',
+    basePlotModule: require('../../plots/cartesian'),
+    categories: ['cartesian', 'canvas', 'symbols', 'errorBarsOK', 'showLegend', 'scatter-like'],
+
+    attributes: require('./attributes'),
+    supplyDefaults: require('./defaults'),
+    calc: scatter.calc,
+    arraysToCalcdata: scatter.arraysToCalcdata,
+    colorbar: scatter.colorbar,
+    formatLabels: scatter.formatLabels,
+    plot: require('./plot'),
+    style: (gd) => canvasLayer.requestRepaint(gd),
+    styleOnSelect: (gd) => canvasLayer.repaint(gd),
+    hoverPoints: scatter.hoverPoints,
+    selectPoints: scatter.selectPoints,
+
+    meta: {
+        hrName: 'scatter_canvas',
+        description: [
+            'The data visualized as scatter points or lines is set in `x` and `y`,',
+            'painted on a 2D canvas instead of SVG elements.',
+            'Use it for plots that redraw often, together with `Plotly.updateCanvas`.',
+            'On figures that contain this trace type, plotly paints the shapes and annotations',
+            'that the user cannot edit onto the same canvas.'
+        ].join(' ')
+    }
+};

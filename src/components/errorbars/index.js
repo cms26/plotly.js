@@ -33,7 +33,8 @@ module.exports = {
             bar: xyAttrs,
             histogram: xyAttrs,
             scatter3d: overrideAll(xyzAttrs, 'calc', 'nested'),
-            scattergl: overrideAll(xyAttrs, 'calc', 'nested')
+            scattergl: overrideAll(xyAttrs, 'calc', 'nested'),
+            scattercanvas: xyAttrs
         }
     },
 

@@ -397,6 +397,8 @@ function makePointPath(symbolNumber, r, t, s) {
     return drawing.symbolFuncs[base](r, t, s) + (symbolNumber >= 200 ? DOTPATH : '');
 }
 
+drawing.makePointPath = makePointPath;
+
 var stopFormatter = numberFormat('~f');
 var gradientInfo = {
     radial: { type: 'radial' },
@@ -1244,6 +1246,26 @@ var TEXTOFFSETSIGN = {
 function textPointPosition(s, textPosition, fontSize, markerRadius, dontTouchParent) {
     var group = d3.select(s.node().parentNode);
 
+    var offset = drawing.textPointOffset(textPosition, fontSize, markerRadius, svgTextUtils.lineCount(s));
+
+    // fix the overall text group position
+    s.attr('text-anchor', offset.anchor);
+    if (!dontTouchParent) {
+        group.attr('transform', strTranslate(offset.dx, offset.dy));
+    }
+}
+
+/**
+ * Compute where the text of a point sits relative to the point.
+ *
+ * @param textPosition - the textposition value, such as 'top center'
+ * @param fontSize - the font size in px
+ * @param markerRadius - the marker radius in px, or 0 without markers
+ * @param lineCount - the number of text lines
+ * @returns {anchor, dx, dy}: the SVG text-anchor, and the offset of the
+ *   first baseline from the point
+ */
+drawing.textPointOffset = function (textPosition, fontSize, markerRadius, lineCount) {
     var v = textPosition.indexOf('top') !== -1 ? 'top' : textPosition.indexOf('bottom') !== -1 ? 'bottom' : 'middle';
     var h = textPosition.indexOf('left') !== -1 ? 'end' : textPosition.indexOf('right') !== -1 ? 'start' : 'middle';
 
@@ -1252,21 +1274,49 @@ function textPointPosition(s, textPosition, fontSize, markerRadius, dontTouchPar
     // ie 2/1.6 * nominal, bcs some markers are a bit bigger
     var r = markerRadius ? markerRadius / 0.8 + 1 : 0;
 
-    var numLines = (svgTextUtils.lineCount(s) - 1) * LINE_SPACING + 1;
+    var numLines = (lineCount - 1) * LINE_SPACING + 1;
     var dx = TEXTOFFSETSIGN[h] * r;
     var dy = fontSize * 0.75 + TEXTOFFSETSIGN[v] * r + ((TEXTOFFSETSIGN[v] - 1) * numLines * fontSize) / 2;
 
-    // fix the overall text group position
-    s.attr('text-anchor', h);
-    if (!dontTouchParent) {
-        group.attr('transform', strTranslate(dx, dy));
-    }
-}
+    return { anchor: h, dx: dx, dy: dy };
+};
 
 function extracTextFontSize(d, trace) {
     var fontSize = d.ts || trace.textfont.size;
     return isNumeric(fontSize) && fontSize > 0 ? fontSize : 0;
 }
+
+/**
+ * Get the text of one point, with the texttemplate applied.
+ *
+ * @param d - the calcdata item of the point
+ * @param trace - the full trace
+ * @param fullLayout - the full layout
+ * @returns the text, or undefined if the point has no text
+ */
+drawing.textPointText = function (d, trace, fullLayout) {
+    var texttemplate = trace.texttemplate;
+    var text = texttemplate
+        ? Lib.extractOption(d, trace, 'txt', 'texttemplate')
+        : Lib.extractOption(d, trace, 'tx', 'text');
+
+    if (!text && text !== 0) return;
+
+    if (texttemplate) {
+        var fn = trace._module.formatLabels;
+        var labels = fn ? fn(d, trace, fullLayout) : {};
+        var pointValues = {};
+        appendArrayPointValue(pointValues, trace, d.i);
+        text = Lib.texttemplateString({
+            data: [pointValues, d, trace._meta],
+            fallback: trace.texttemplatefallback,
+            labels,
+            locale: fullLayout._d3locale,
+            template: text
+        });
+    }
+    return text;
+};
 
 // draw text at points
 drawing.textPointStyle = function (s, trace, gd) {
@@ -1278,33 +1328,15 @@ drawing.textPointStyle = function (s, trace, gd) {
         selectedTextColorFn = fns.selectedTextColorFn;
     }
 
-    var texttemplate = trace.texttemplate;
     var fullLayout = gd._fullLayout;
 
     s.each(function (d) {
         var p = d3.select(this);
 
-        var text = texttemplate
-            ? Lib.extractOption(d, trace, 'txt', 'texttemplate')
-            : Lib.extractOption(d, trace, 'tx', 'text');
-
-        if (!text && text !== 0) {
+        var text = drawing.textPointText(d, trace, fullLayout);
+        if (text === undefined) {
             p.remove();
             return;
-        }
-
-        if (texttemplate) {
-            var fn = trace._module.formatLabels;
-            var labels = fn ? fn(d, trace, fullLayout) : {};
-            var pointValues = {};
-            appendArrayPointValue(pointValues, trace, d.i);
-            text = Lib.texttemplateString({
-                data: [pointValues, d, trace._meta],
-                fallback: trace.texttemplatefallback,
-                labels,
-                locale: fullLayout._d3locale,
-                template: text
-            });
         }
 
         var pos = d.tp || trace.textposition;

@@ -17,11 +17,71 @@ module.exports = function drawLabel(gd, index, options, shapeGroup) {
     // Remove existing label
     shapeGroup.selectAll('.shape-label').remove();
 
+    var text = getLabelText(gd, options);
+    if (text === undefined) return;
+
+    var labelGroupAttrs = {
+        'data-index': index
+    };
+    var font = options.label.font;
+
+    var labelTextAttrs = {
+        'data-notex': 1
+    };
+
+    var labelGroup = shapeGroup.append('g').attr(labelGroupAttrs).classed('shape-label', true);
+    var labelText = labelGroup.append('text').attr(labelTextAttrs).classed('shape-label-text', true).text(text);
+
+    var bounds = getShapeBounds(gd, options);
+    var shapex0 = bounds.x0;
+    var shapey0 = bounds.y0;
+    var shapex1 = bounds.x1;
+    var shapey1 = bounds.y1;
+    var textangle = getLabelAngle(options, bounds);
+
+    // Do an initial render so we can get the text bounding box height
+    labelText.call(function (s) {
+        s.call(Drawing.font, font).attr({});
+        svgTextUtils.convertToTspans(s, gd);
+        return s;
+    });
+    var textBB = Drawing.bBox(labelText.node());
+
+    // Calculate correct (x,y) for text
+    // We also determine true xanchor since xanchor depends on position when set to 'auto'
+    var textPos = calcTextPosition(shapex0, shapey0, shapex1, shapey1, options, textangle, textBB);
+    var textx = textPos.textx;
+    var texty = textPos.texty;
+    var xanchor = textPos.xanchor;
+
+    // Update (x,y) position, xanchor, and angle
+    labelText
+        .attr({
+            'text-anchor': {
+                left: 'start',
+                center: 'middle',
+                right: 'end'
+            }[xanchor],
+            y: texty,
+            x: textx,
+            transform: 'rotate(' + textangle + ',' + textx + ',' + texty + ')'
+        })
+        .call(svgTextUtils.positionText, textx, texty);
+};
+
+/**
+ * Get the label text of a shape, with its texttemplate applied.
+ *
+ * @param gd - the graph div
+ * @param options - the full shape options
+ * @returns the label text, or undefined if the shape has no label
+ */
+function getLabelText(gd, options) {
     // If no label text or texttemplate, return
     if (!(options.label.text || options.label.texttemplate)) return;
 
-    // Text template overrides text
     var text;
+    // Text template overrides text
     if (options.label.texttemplate) {
         var templateValues = {};
         if (options.type !== 'path') {
@@ -53,19 +113,17 @@ module.exports = function drawLabel(gd, index, options, shapeGroup) {
         text = options.label.text;
     }
 
-    var labelGroupAttrs = {
-        'data-index': index
-    };
-    var font = options.label.font;
+    return text;
+}
 
-    var labelTextAttrs = {
-        'data-notex': 1
-    };
-
-    var labelGroup = shapeGroup.append('g').attr(labelGroupAttrs).classed('shape-label', true);
-    var labelText = labelGroup.append('text').attr(labelTextAttrs).classed('shape-label-text', true).text(text);
-
-    // Get x and y bounds of shape
+/**
+ * Get the pixel bounds of a shape, for label placement.
+ *
+ * @param gd - the graph div
+ * @param options - the full shape options
+ * @returns the bounds as {x0, y0, x1, y1} in figure pixels
+ */
+function getShapeBounds(gd, options) {
     var shapex0, shapex1, shapey0, shapey1;
     if (options.path) {
         // If shape is defined as a path, get the
@@ -133,6 +191,22 @@ module.exports = function drawLabel(gd, index, options, shapeGroup) {
         }
     }
 
+    return { x0: shapex0, y0: shapey0, x1: shapex1, y1: shapey1 };
+}
+
+/**
+ * Get the label angle of a shape in degrees, with 'auto' resolved.
+ *
+ * @param options - the full shape options
+ * @param bounds - the shape bounds from getShapeBounds
+ * @returns the angle in degrees
+ */
+function getLabelAngle(options, bounds) {
+    var shapex0 = bounds.x0;
+    var shapey0 = bounds.y0;
+    var shapex1 = bounds.x1;
+    var shapey1 = bounds.y1;
+
     // Handle `auto` angle
     var textangle = options.label.textangle;
     if (textangle === 'auto') {
@@ -145,35 +219,8 @@ module.exports = function drawLabel(gd, index, options, shapeGroup) {
         }
     }
 
-    // Do an initial render so we can get the text bounding box height
-    labelText.call(function (s) {
-        s.call(Drawing.font, font).attr({});
-        svgTextUtils.convertToTspans(s, gd);
-        return s;
-    });
-    var textBB = Drawing.bBox(labelText.node());
-
-    // Calculate correct (x,y) for text
-    // We also determine true xanchor since xanchor depends on position when set to 'auto'
-    var textPos = calcTextPosition(shapex0, shapey0, shapex1, shapey1, options, textangle, textBB);
-    var textx = textPos.textx;
-    var texty = textPos.texty;
-    var xanchor = textPos.xanchor;
-
-    // Update (x,y) position, xanchor, and angle
-    labelText
-        .attr({
-            'text-anchor': {
-                left: 'start',
-                center: 'middle',
-                right: 'end'
-            }[xanchor],
-            y: texty,
-            x: textx,
-            transform: 'rotate(' + textangle + ',' + textx + ',' + texty + ')'
-        })
-        .call(svgTextUtils.positionText, textx, texty);
-};
+    return textangle;
+}
 
 function calcTextAngle(shapex0, shapey0, shapex1, shapey1) {
     var dy, dx;
@@ -304,3 +351,8 @@ function calcTextPosition(shapex0, shapey0, shapex1, shapey1, shapeOptions, actu
 
     return { textx: textx + xshift, texty: texty + yshift, xanchor: xanchor };
 }
+
+module.exports.getLabelText = getLabelText;
+module.exports.getShapeBounds = getShapeBounds;
+module.exports.getLabelAngle = getLabelAngle;
+module.exports.calcTextPosition = calcTextPosition;

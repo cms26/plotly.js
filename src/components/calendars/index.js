@@ -206,6 +206,7 @@ module.exports = {
             surface: xyzAttrs,
             mesh3d: xyzAttrs,
             scattergl: xyAttrs,
+            scattercanvas: xyAttrs,
             ohlc: xAttrs,
             candlestick: xAttrs
         },
