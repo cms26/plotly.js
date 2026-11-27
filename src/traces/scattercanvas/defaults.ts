@@ -1,21 +1,27 @@
-'use strict';
+import Lib from '../../lib';
+import Registry from '../../registry';
+import attributes from './attributes';
+import { PTS_LINESONLY } from '../scatter/constants';
+import subTypes from '../scatter/subtypes';
+import handleXYDefaults from '../scatter/xy_defaults';
+import handlePeriodDefaults from '../scatter/period_defaults';
+import handleMarkerDefaults from '../scatter/marker_defaults';
+import handleLineDefaults from '../scatter/line_defaults';
+import handleLineShapeDefaults from '../scatter/line_shape_defaults';
+import handleFillColorDefaults from '../scatter/fillcolor_defaults';
+import handleTextDefaults from '../scatter/text_defaults';
 
-const Lib = require('../../lib');
-const Registry = require('../../registry');
-
-const attributes = require('./attributes');
-const constants = require('../scatter/constants');
-const subTypes = require('../scatter/subtypes');
-const handleXYDefaults = require('../scatter/xy_defaults');
-const handlePeriodDefaults = require('../scatter/period_defaults');
-const handleMarkerDefaults = require('../scatter/marker_defaults');
-const handleLineDefaults = require('../scatter/line_defaults');
-const handleLineShapeDefaults = require('../scatter/line_shape_defaults');
-const handleFillColorDefaults = require('../scatter/fillcolor_defaults');
-const handleTextDefaults = require('../scatter/text_defaults');
-
-module.exports = function supplyDefaults(traceIn, traceOut, defaultColor, layout) {
-    const coerce = (attr, dflt) => Lib.coerce(traceIn, traceOut, attributes, attr, dflt);
+/**
+ * Supply the defaults of a scattercanvas trace. Mirrors scatter, without
+ * stacking, gradients and patterns.
+ *
+ * @param traceIn - the user trace
+ * @param traceOut - the full trace to fill
+ * @param defaultColor - the trace color from the colorway
+ * @param layout - the full layout
+ */
+export default function supplyDefaults(traceIn: any, traceOut: any, defaultColor: string, layout: any): void {
+    const coerce = (attr: string, dflt?: unknown) => Lib.coerce(traceIn, traceOut, attributes, attr, dflt);
 
     const len = handleXYDefaults(traceIn, traceOut, layout, coerce);
     if (!len) traceOut.visible = false;
@@ -28,7 +34,7 @@ module.exports = function supplyDefaults(traceIn, traceOut, defaultColor, layout
 
     coerce('text');
     coerce('hovertext');
-    coerce('mode', len < constants.PTS_LINESONLY ? 'lines+markers' : 'lines');
+    coerce('mode', len < PTS_LINESONLY ? 'lines+markers' : 'lines');
 
     if (subTypes.hasMarkers(traceOut)) {
         handleMarkerDefaults(traceIn, traceOut, defaultColor, layout, coerce, {
@@ -71,4 +77,4 @@ module.exports = function supplyDefaults(traceIn, traceOut, defaultColor, layout
     errorBarsSupplyDefaults(traceIn, traceOut, lineColor || markerColor || defaultColor, { axis: 'x', inherit: 'y' });
 
     Lib.coerceSelectionMarkerOpacity(traceOut, coerce);
-};
+}

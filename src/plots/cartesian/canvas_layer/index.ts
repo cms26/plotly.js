@@ -1,16 +1,21 @@
-'use strict';
+import Lib from '../../../lib';
+import { list as listAxes } from '../axis_ids';
+import type { GraphDiv } from '../../../types/core/graph-div.internal';
+import { hasCanvas, isCanvasShape, isCanvasAnnotation } from './eligibility';
+import drawTraces from './draw_traces';
+import drawShapes from './draw_shapes';
+import { draw as drawAnnotations, layoutAnnotation } from './draw_annotations';
 
-const Lib = require('../../../lib');
-const axisIds = require('../axis_ids');
+/** The canvas element with the pixel ratio it was sized for. */
+interface LayerCanvas extends HTMLCanvasElement {
+    _plotlyPixelRatio?: number;
+}
 
-const { hasCanvas, isCanvasShape, isCanvasAnnotation } = require('./eligibility');
-const drawTraces = require('./draw_traces');
-const drawShapes = require('./draw_shapes');
-const drawAnnotations = require('./draw_annotations');
+export const CLASS_NAME = 'canvas-layer';
 
-const CLASS_NAME = 'canvas-layer';
+export { hasCanvas, isCanvasShape, isCanvasAnnotation, layoutAnnotation };
 
-function getPixelRatio() {
+function getPixelRatio(): number {
     return Math.max(1, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
 }
 
@@ -21,8 +26,8 @@ function getPixelRatio() {
  * @param gd - the graph div
  * @returns the canvas node, or null if the figure has no canvas layer
  */
-function ensure(gd) {
-    const fullLayout = gd._fullLayout;
+export function ensure(gd: GraphDiv): LayerCanvas | null {
+    const fullLayout: any = gd._fullLayout;
     const container = fullLayout._glcontainer;
     if (!container) return null;
 
@@ -31,7 +36,7 @@ function ensure(gd) {
         return null;
     }
 
-    const canvas = Lib.ensureSingle(container, 'canvas', CLASS_NAME, (s) => {
+    const canvas = Lib.ensureSingle(container, 'canvas', CLASS_NAME, (s: any) => {
         s.style({
             position: 'absolute',
             top: 0,
@@ -41,7 +46,7 @@ function ensure(gd) {
         });
     });
 
-    const node = canvas.node();
+    const node: LayerCanvas = canvas.node();
     const ratio = getPixelRatio();
     const width = Math.round(fullLayout.width * ratio);
     const height = Math.round(fullLayout.height * ratio);
@@ -61,20 +66,21 @@ function ensure(gd) {
  *
  * @param gd - the graph div
  */
-function repaint(gd) {
+export function repaint(gd: GraphDiv): void {
     gd._canvasRepaintPending = false;
 
-    const fullLayout = gd._fullLayout;
+    const fullLayout: any = gd._fullLayout;
     if (!hasCanvas(gd) || !fullLayout._size) return;
 
     const node = ensure(gd);
     if (!node) return;
 
     const ctx = node.getContext('2d');
-    const ratio = node._plotlyPixelRatio;
+    if (!ctx) return;
+    const ratio = node._plotlyPixelRatio || 1;
 
     // drag interactions change axis ranges before the axes redraw
-    const axList = axisIds.list(gd, '', true);
+    const axList: any[] = listAxes(gd, '', true);
     for (let i = 0; i < axList.length; i++) axList[i].setScale();
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -84,7 +90,7 @@ function repaint(gd) {
     drawShapes(gd, ctx, false);
     drawTraces(gd, ctx);
     drawShapes(gd, ctx, true);
-    drawAnnotations.draw(gd, ctx);
+    drawAnnotations(gd, ctx);
 }
 
 /**
@@ -93,7 +99,7 @@ function repaint(gd) {
  *
  * @param gd - the graph div
  */
-function requestRepaint(gd) {
+export function requestRepaint(gd: GraphDiv): void {
     if (gd._canvasRepaintPending) return;
     gd._canvasRepaintPending = true;
 
@@ -110,18 +116,6 @@ function requestRepaint(gd) {
  *
  * @param gd - the graph div
  */
-function flush(gd) {
+export function flush(gd: GraphDiv): void {
     if (gd._canvasRepaintPending) repaint(gd);
 }
-
-module.exports = {
-    CLASS_NAME,
-    hasCanvas,
-    isCanvasShape,
-    isCanvasAnnotation,
-    ensure,
-    repaint,
-    requestRepaint,
-    flush,
-    layoutAnnotation: drawAnnotations.layoutAnnotation
-};

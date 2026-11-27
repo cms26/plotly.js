@@ -1,4 +1,4 @@
-'use strict';
+import type { GraphDiv } from '../../../types/core/graph-div.internal';
 
 /**
  * Tell if the figure paints on the canvas layer, i.e. if it holds a trace
@@ -7,8 +7,8 @@
  * @param gd - the graph div
  * @returns true if the figure has a canvas layer
  */
-function hasCanvas(gd) {
-    const fullLayout = gd._fullLayout;
+export function hasCanvas(gd: GraphDiv): boolean {
+    const fullLayout: any = gd._fullLayout;
     return !!(fullLayout && fullLayout._has && fullLayout._has('canvas'));
 }
 
@@ -20,9 +20,9 @@ function hasCanvas(gd) {
  * @param options - the full shape options
  * @returns true if the canvas layer paints this shape
  */
-function isCanvasShape(gd, options) {
+export function isCanvasShape(gd: GraphDiv, options: any): boolean {
     if (!hasCanvas(gd)) return false;
-    if (gd._context.edits.shapePosition) return false;
+    if (gd._context?.edits?.shapePosition) return false;
     if (options.editable) return false;
     return true;
 }
@@ -36,18 +36,17 @@ function isCanvasShape(gd, options) {
  * @param options - the full annotation options
  * @returns true if the canvas layer paints this annotation
  */
-function isCanvasAnnotation(gd, options) {
+export function isCanvasAnnotation(gd: GraphDiv, options: any): boolean {
     if (!hasCanvas(gd)) return false;
 
-    const edits = gd._context.edits;
+    const context = gd._context || {};
+    const edits = context.edits || {};
     if (edits.annotationPosition || edits.annotationTail || edits.annotationText) return false;
     if (options.captureevents || options.hovertext) return false;
 
     const text = String(options.text || '');
     if (/<a[\s>]/i.test(text)) return false;
-    if (gd._context.typesetMath && /(^|[^\\])\$.*[^\\]\$/.test(text)) return false;
+    if (context.typesetMath && /(^|[^\\])\$.*[^\\]\$/.test(text)) return false;
 
     return true;
 }
-
-module.exports = { hasCanvas, isCanvasShape, isCanvasAnnotation };

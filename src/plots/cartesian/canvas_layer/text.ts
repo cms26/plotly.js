@@ -1,12 +1,51 @@
-'use strict';
+import { LINE_SPACING } from '../../../constants/alignment';
 
-const { LINE_SPACING } = require('../../../constants/alignment');
+/** The plotly font fields the canvas uses. */
+export interface CanvasFont {
+    family: string;
+    size: number;
+    color?: string;
+    weight?: string | number;
+    style?: string;
+    variant?: string;
+}
 
-const ENTITIES = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ' };
-const BOLD_TAGS = { b: 1, strong: 1 };
-const ITALIC_TAGS = { i: 1, em: 1 };
+/** One run of text with a single style, inside a line. */
+export interface TextRun {
+    text: string;
+    bold: boolean;
+    italic: boolean;
+    /** The CSS font of the run. measure() sets it. */
+    font?: string;
+    /** The advance width of the run in px. measure() sets it. */
+    width?: number;
+}
 
-function decode(str) {
+/** A measured block of text lines. */
+export interface TextBlock {
+    lines: TextRun[][];
+    lineWidths: number[];
+    width: number;
+    height: number;
+    /** The distance from the block top to the first baseline. */
+    ascent: number;
+    lineHeight: number;
+}
+
+export type TextAlign = 'left' | 'center' | 'right';
+
+const ENTITIES: Record<string, string> = {
+    '&amp;': '&',
+    '&lt;': '<',
+    '&gt;': '>',
+    '&quot;': '"',
+    '&#39;': "'",
+    '&nbsp;': ' '
+};
+const BOLD_TAGS: Record<string, true> = { b: true, strong: true };
+const ITALIC_TAGS: Record<string, true> = { i: true, em: true };
+
+function decode(str: string): string {
     return str.replace(/&[a-z#0-9]+;/gi, (m) => ENTITIES[m] || m);
 }
 
@@ -16,16 +55,16 @@ function decode(str) {
  * The canvas ignores the other tags and keeps their text.
  *
  * @param text - the label text
- * @returns the lines, each a list of {text, bold, italic} runs
+ * @returns the lines, each a list of runs
  */
-function toLines(text) {
-    const source = String(text === undefined || text === null ? '' : text);
-    const lines = [[]];
+export function toLines(text: unknown): TextRun[][] {
+    const source = text === undefined || text === null ? '' : String(text);
+    const lines: TextRun[][] = [[]];
     let bold = 0;
     let italic = 0;
 
     const re = /<(\/?)([a-z]+)[^>]*>|[^<]+|</gi;
-    let m;
+    let m: RegExpExecArray | null;
     while ((m = re.exec(source))) {
         if (m[2] === undefined) {
             lines[lines.length - 1].push({ text: decode(m[0]), bold: bold > 0, italic: italic > 0 });
@@ -43,12 +82,12 @@ function toLines(text) {
 /**
  * Make a CSS font string from a plotly font object.
  *
- * @param font - a plotly font with family, size, weight, style and variant
+ * @param font - a plotly font
  * @param bold - true to force a bold weight
  * @param italic - true to force an italic style
  * @returns a font string for ctx.font
  */
-function fontString(font, bold, italic) {
+export function fontString(font: CanvasFont, bold?: boolean, italic?: boolean): string {
     const fontStyle = italic ? 'italic' : font.style;
     const fontWeight = bold ? 'bold' : font.weight;
     const style = fontStyle && fontStyle !== 'normal' ? fontStyle + ' ' : '';
@@ -57,8 +96,8 @@ function fontString(font, bold, italic) {
     return style + variant + weight + font.size + 'px ' + font.family;
 }
 
-let measureCtx = null;
-function getMeasureContext() {
+let measureCtx: CanvasRenderingContext2D | null = null;
+function getMeasureContext(): CanvasRenderingContext2D | null {
     if (!measureCtx && typeof document !== 'undefined') {
         measureCtx = document.createElement('canvas').getContext('2d');
     }
@@ -67,26 +106,25 @@ function getMeasureContext() {
 
 // annotations measure once for autorange and again to paint, every frame
 const MEASURE_CACHE_SIZE = 500;
-const measureCache = new Map();
+const measureCache = new Map<string, TextBlock>();
 
 /**
  * Measure a text block the way SVG lays it out: one line per `<br>`,
  * LINE_SPACING em between baselines.
  *
  * @param text - the label text
- * @param font - a plotly font object
- * @returns {lines, lineWidths, width, height, ascent, lineHeight}, where
- *   ascent is the distance from the block top to the first baseline
+ * @param font - a plotly font
+ * @returns the measured block
  */
-function measure(text, font) {
-    const cacheKey = text + '\u0000' + fontString(font);
+export function measure(text: unknown, font: CanvasFont): TextBlock {
+    const cacheKey = String(text) + '\u0000' + fontString(font);
     const cached = measureCache.get(cacheKey);
     if (cached) return cached;
 
     const lines = toLines(text);
     const ctx = getMeasureContext();
     const size = font.size;
-    const lineWidths = new Array(lines.length).fill(0);
+    const lineWidths = new Array<number>(lines.length).fill(0);
     let width = 0;
     let ascent = size * 0.8;
     let descent = size * 0.2;
@@ -119,7 +157,7 @@ function measure(text, font) {
     const lineHeight = LINE_SPACING * size;
     const height = (lines.length - 1) * lineHeight + ascent + descent;
 
-    const block = { lines, lineWidths, width, height, ascent, lineHeight };
+    const block: TextBlock = { lines, lineWidths, width, height, ascent, lineHeight };
     if (ctx) {
         if (measureCache.size >= MEASURE_CACHE_SIZE) measureCache.clear();
         measureCache.set(cacheKey, block);
@@ -134,10 +172,17 @@ function measure(text, font) {
  * @param block - the result of measure()
  * @param x - the x position of the anchor
  * @param y - the y position of the first baseline
- * @param align - 'left', 'center' or 'right' relative to x
+ * @param align - the side of the text that x marks
  * @param color - the text color
  */
-function fillBlock(ctx, block, x, y, align, color) {
+export function fillBlock(
+    ctx: CanvasRenderingContext2D,
+    block: TextBlock,
+    x: number,
+    y: number,
+    align: TextAlign | string,
+    color: string
+): void {
     ctx.fillStyle = color;
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
@@ -151,11 +196,9 @@ function fillBlock(ctx, block, x, y, align, color) {
 
         const baseline = y + i * block.lineHeight;
         for (let j = 0; j < runs.length; j++) {
-            ctx.font = runs[j].font;
+            ctx.font = runs[j].font || '';
             ctx.fillText(runs[j].text, runX, baseline);
-            runX += runs[j].width;
+            runX += runs[j].width || 0;
         }
     }
 }
-
-module.exports = { toLines, fontString, measure, fillBlock };

@@ -1,14 +1,14 @@
-'use strict';
+import scatterAttrs from '../scatter/attributes';
+import colorScaleAttrs from '../../components/colorscale/attributes';
+import { extendFlat } from '../../lib/extend';
 
-const scatterAttrs = require('../scatter/attributes');
-const colorScaleAttrs = require('../../components/colorscale/attributes');
-const { extendFlat } = require('../../lib/extend');
+const scatterLineAttrs: any = scatterAttrs.line;
+const scatterMarkerAttrs: any = scatterAttrs.marker;
+const scatterMarkerLineAttrs: any = scatterMarkerAttrs.line;
 
-const scatterLineAttrs = scatterAttrs.line;
-const scatterMarkerAttrs = scatterAttrs.marker;
-const scatterMarkerLineAttrs = scatterMarkerAttrs.line;
-
-module.exports = {
+// Every scattergl attribute exists here, so a scattergl trace converts by
+// changing its type only.
+const attributes = {
     x: scatterAttrs.x,
     x0: scatterAttrs.x0,
     dx: scatterAttrs.dx,
@@ -75,11 +75,11 @@ module.exports = {
                     width: scatterMarkerLineAttrs.width,
                     editType: 'calc'
                 },
-                colorScaleAttrs('marker.line')
+                colorScaleAttrs('marker.line', {})
             ),
             editType: 'calc'
         },
-        colorScaleAttrs('marker')
+        colorScaleAttrs('marker', {})
     ),
 
     selected: scatterAttrs.selected,
@@ -87,3 +87,5 @@ module.exports = {
 
     zorder: scatterAttrs.zorder
 };
+
+export default attributes;

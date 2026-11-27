@@ -1,13 +1,31 @@
-'use strict';
+import Lib from '../../../lib';
+import { getFromId } from '../axis_ids';
+import Color from '../../../components/color';
+import ARROWPATHS from '../../../components/annotations/arrow_paths';
+import { calcPosition, clipArrowTail } from '../../../components/annotations/calc_position';
+import type { GraphDiv } from '../../../types/core/graph-div.internal';
+import { isCanvasAnnotation } from './eligibility';
+import * as text from './text';
+import type { TextBlock } from './text';
 
-const Lib = require('../../../lib');
-const Axes = require('../axes');
-const Color = require('../../../components/color');
-const ARROWPATHS = require('../../../components/annotations/arrow_paths');
-const { calcPosition, clipArrowTail } = require('../../../components/annotations/calc_position');
+interface ArrowHeadStyle {
+    path: string;
+    backoff: number;
+    noRotate?: boolean;
+}
 
-const { isCanvasAnnotation } = require('./eligibility');
-const text = require('./text');
+/** The measured size and pixel positions of one annotation. */
+export interface AnnotationLayout {
+    block: TextBlock;
+    borderwidth: number;
+    borderfull: number;
+    annWidth: number;
+    annHeight: number;
+    outerWidth: number;
+    outerHeight: number;
+    annPosPx: { x: Record<string, number>; y: Record<string, number> };
+    offscreen: boolean;
+}
 
 /**
  * Measure an annotation and compute its pixel positions. This also stores
@@ -19,8 +37,8 @@ const text = require('./text');
  * @param ya - the full y axis, or undefined for paper references
  * @returns the layout that drawOne paints
  */
-function layoutAnnotation(gd, options, xa, ya) {
-    const fullLayout = gd._fullLayout;
+export function layoutAnnotation(gd: GraphDiv, options: any, xa: any, ya: any): AnnotationLayout {
+    const fullLayout: any = gd._fullLayout;
     const str = fullLayout._meta ? Lib.templateString(options.text, fullLayout._meta) : options.text;
     const block = text.measure(str, options.font);
 
@@ -31,13 +49,13 @@ function layoutAnnotation(gd, options, xa, ya) {
     const outerWidth = Math.round(annWidth + 2 * borderfull);
     const outerHeight = Math.round(annHeight + 2 * borderfull);
 
-    const annPosPx = { x: {}, y: {} };
-    const offscreen = calcPosition(gd, options, xa, ya, outerWidth, outerHeight, annPosPx);
+    const annPosPx: AnnotationLayout['annPosPx'] = { x: {}, y: {} };
+    const offscreen: boolean = calcPosition(gd, options, xa, ya, outerWidth, outerHeight, annPosPx);
 
     return { block, borderwidth, borderfull, annWidth, annHeight, outerWidth, outerHeight, annPosPx, offscreen };
 }
 
-function drawTextBox(ctx, options, layout) {
+function drawTextBox(ctx: CanvasRenderingContext2D, options: any, layout: AnnotationLayout): void {
     const { block, borderwidth, borderfull, annWidth, annHeight, outerWidth, outerHeight } = layout;
     const textX = layout.annPosPx.x.text;
     const textY = layout.annPosPx.y.text;
@@ -86,7 +104,15 @@ function drawTextBox(ctx, options, layout) {
     ctx.restore();
 }
 
-function drawHead(ctx, style, x, y, rot, scale, color) {
+function drawHead(
+    ctx: CanvasRenderingContext2D,
+    style: ArrowHeadStyle,
+    x: number,
+    y: number,
+    rot: number,
+    scale: number,
+    color: string
+): void {
     if (!style.path) return;
     ctx.save();
     ctx.translate(x, y);
@@ -97,7 +123,7 @@ function drawHead(ctx, style, x, y, rot, scale, color) {
     ctx.restore();
 }
 
-function drawArrow(ctx, options, layout) {
+function drawArrow(ctx: CanvasRenderingContext2D, options: any, layout: AnnotationLayout): void {
     const pos = layout.annPosPx;
     const headX = pos.x.head;
     const headY = pos.y.head;
@@ -118,8 +144,8 @@ function drawArrow(ctx, options, layout) {
     const dy = headY - tail.y;
     const pathlen = Math.sqrt(dx * dx + dy * dy);
 
-    const headStyle = ARROWPATHS[options.arrowhead || 0];
-    const startHeadStyle = ARROWPATHS[options.startarrowhead || 0];
+    const headStyle: ArrowHeadStyle = (ARROWPATHS as ArrowHeadStyle[])[options.arrowhead || 0];
+    const startHeadStyle: ArrowHeadStyle = (ARROWPATHS as ArrowHeadStyle[])[options.startarrowhead || 0];
     const scale = (options.arrowwidth || 1) * (options.arrowsize || 1);
     const startScale = (options.arrowwidth || 1) * (options.startarrowsize || 1);
     const backOff = headStyle.backoff * scale + options.standoff;
@@ -163,16 +189,16 @@ function drawArrow(ctx, options, layout) {
  * @param gd - the graph div
  * @param ctx - the 2D context, scaled to CSS pixels
  */
-function draw(gd, ctx) {
-    const annotations = gd._fullLayout.annotations || [];
+export function draw(gd: GraphDiv, ctx: CanvasRenderingContext2D): void {
+    const annotations: any[] = (gd._fullLayout as any).annotations || [];
 
     for (let i = 0; i < annotations.length; i++) {
         const options = annotations[i];
         if (!options._input || !options.visible) continue;
         if (!isCanvasAnnotation(gd, options)) continue;
 
-        const xa = Axes.getFromId(gd, options.xref);
-        const ya = Axes.getFromId(gd, options.yref);
+        const xa = getFromId(gd, options.xref);
+        const ya = getFromId(gd, options.yref);
         const layout = layoutAnnotation(gd, options, xa, ya);
         if (layout.offscreen) continue;
 
@@ -183,5 +209,3 @@ function draw(gd, ctx) {
         ctx.restore();
     }
 }
-
-module.exports = { draw, layoutAnnotation };

@@ -1,18 +1,28 @@
-'use strict';
+import Lib from '../lib';
+import Registry from '../registry';
+import AxesModule from '../plots/cartesian/axes';
+import PlotSchema from './plot_schema';
+import subroutines from './subroutines';
+import helpers from './helpers';
+import * as canvasLayer from '../plots/cartesian/canvas_layer';
+import handleXYDefaults from '../traces/scatter/xy_defaults';
+import { BADNUM } from '../constants/numerical';
+import type { GraphDiv } from '../types/core/graph-div.internal';
+import type { CalcData } from '../types/core/data.internal';
 
-const Lib = require('../lib');
-const Registry = require('../registry');
-const Axes = require('../plots/cartesian/axes');
-const PlotSchema = require('./plot_schema');
-const subroutines = require('./subroutines');
-const helpers = require('./helpers');
-const canvasLayer = require('../plots/cartesian/canvas_layer');
-const handleXYDefaults = require('../traces/scatter/xy_defaults');
-const { BADNUM } = require('../constants/numerical');
+const Axes: any = AxesModule;
 
-const LAYOUT_ARRAYS = ['shapes', 'annotations'];
+type LayoutArrayKey = 'shapes' | 'annotations';
 
-function isDataAttr(fullTrace, key) {
+/** The data arrays that one trace receives. */
+interface TracePlan {
+    index: number;
+    changes: { key: string; value: unknown }[];
+}
+
+const LAYOUT_ARRAYS: LayoutArrayKey[] = ['shapes', 'annotations'];
+
+function isDataAttr(fullTrace: any, key: string): boolean {
     const valObject = PlotSchema.getTraceValObject(fullTrace, key.split('.'));
     return !!valObject && (valObject.valType === 'data_array' || valObject.arrayOk === true);
 }
@@ -24,18 +34,20 @@ function isDataAttr(fullTrace, key) {
  * @returns the list of {index, changes}, or null if the update needs the
  *   full plotly pipeline
  */
-function planTraceUpdate(gd, traceUpdate, traces) {
+function planTraceUpdate(gd: GraphDiv, traceUpdate: Record<string, any>, traces: number[]): TracePlan[] | null {
     const keys = Object.keys(traceUpdate);
     if (!keys.length) return [];
 
-    const plan = [];
+    const fullData: any[] = gd._fullData || [];
+    const data: any[] = gd.data || [];
+    const plan: TracePlan[] = [];
     for (let n = 0; n < traces.length; n++) {
         const index = traces[n];
-        const fullTrace = gd._fullData[index];
+        const fullTrace = fullData[index];
         if (!fullTrace || fullTrace.index !== index || fullTrace.visible !== true) return null;
-        if (fullTrace.type !== 'scattercanvas' || fullTrace._input !== gd.data[index]) return null;
+        if (fullTrace.type !== 'scattercanvas' || fullTrace._input !== data[index]) return null;
 
-        const changes = [];
+        const changes: TracePlan['changes'] = [];
         for (let k = 0; k < keys.length; k++) {
             const key = keys[k];
             const values = traceUpdate[key];
@@ -57,8 +69,8 @@ function planTraceUpdate(gd, traceUpdate, traces) {
     return plan;
 }
 
-function planLayoutUpdate(layoutUpdate) {
-    const keys = Object.keys(layoutUpdate);
+function planLayoutUpdate(layoutUpdate: Record<string, any>): LayoutArrayKey[] | null {
+    const keys = Object.keys(layoutUpdate) as LayoutArrayKey[];
     for (let i = 0; i < keys.length; i++) {
         const key = keys[i];
         if (LAYOUT_ARRAYS.indexOf(key) === -1) return null;
@@ -76,14 +88,16 @@ function planLayoutUpdate(layoutUpdate) {
     return keys;
 }
 
-function applyTraceUpdate(gd, plan) {
+function applyTraceUpdate(gd: GraphDiv, plan: TracePlan[]): boolean {
     const fullLayout = gd._fullLayout;
+    const data: any[] = gd.data || [];
+    const fullData: any[] = gd._fullData || [];
 
     for (let n = 0; n < plan.length; n++) {
         const index = plan[n].index;
         const changes = plan[n].changes;
-        const traceIn = gd.data[index];
-        const fullTrace = gd._fullData[index];
+        const traceIn = data[index];
+        const fullTrace = fullData[index];
         let touchesXY = false;
 
         for (let k = 0; k < changes.length; k++) {
@@ -95,40 +109,43 @@ function applyTraceUpdate(gd, plan) {
 
         if (touchesXY) {
             const attributes = fullTrace._module.attributes;
-            const coerce = (attr, dflt) => Lib.coerce(traceIn, fullTrace, attributes, attr, dflt);
+            const coerce = (attr: string, dflt?: unknown) => Lib.coerce(traceIn, fullTrace, attributes, attr, dflt);
             if (!handleXYDefaults(traceIn, fullTrace, fullLayout, coerce)) return false;
         }
     }
     return true;
 }
 
-function applyLayoutUpdate(gd, layoutKeys, layoutUpdate) {
+function applyLayoutUpdate(gd: GraphDiv, layoutKeys: LayoutArrayKey[], layoutUpdate: Record<string, any>): void {
     const fullLayout = gd._fullLayout;
-    const axList = Axes.list(gd);
+    const layout: any = gd.layout;
+    const axList: any[] = Axes.list(gd);
 
     for (let i = 0; i < layoutKeys.length; i++) {
         const key = layoutKeys[i];
-        gd.layout[key] = layoutUpdate[key];
+        layout[key] = layoutUpdate[key];
 
         const stash = key === 'shapes' ? '_shapeIndices' : '_annIndices';
         for (let j = 0; j < axList.length; j++) axList[j][stash] = [];
 
-        Registry.getComponentMethod(key, 'supplyLayoutDefaults')(gd.layout, fullLayout, gd._fullData);
+        Registry.getComponentMethod(key, 'supplyLayoutDefaults')(layout, fullLayout, gd._fullData);
     }
 }
 
-function recalcTraces(gd, plan) {
-    const updated = [];
+function recalcTraces(gd: GraphDiv, plan: TracePlan[]): void {
+    const calcdata: CalcData[][] = gd.calcdata || [];
+    const fullData: any[] = gd._fullData || [];
+    const updated: CalcData[][] = [];
     for (let n = 0; n < plan.length; n++) {
         const index = plan[n].index;
-        const trace = gd._fullData[index];
+        const trace = fullData[index];
 
         trace._extremes = {};
-        let cd = trace._module.calc(gd, trace);
+        let cd: CalcData[] = trace._module.calc(gd, trace);
         if (!Array.isArray(cd) || !cd[0]) cd = [{ x: BADNUM, y: BADNUM }];
         if (!cd[0].t) cd[0].t = {};
         cd[0].trace = trace;
-        gd.calcdata[index] = cd;
+        calcdata[index] = cd;
         updated.push(cd);
     }
 
@@ -143,14 +160,14 @@ function recalcTraces(gd, plan) {
  * Autorange the axes again and redraw the axes whose range changed.
  * Axes with a fixed range keep it, so a zoomed plot stays zoomed.
  */
-function updateRanges(gd) {
-    const axList = Axes.list(gd, '', true);
-    const before = new Array(axList.length);
+function updateRanges(gd: GraphDiv): void {
+    const axList: any[] = Axes.list(gd, '', true);
+    const before: number[][] = new Array(axList.length);
     for (let i = 0; i < axList.length; i++) before[i] = axList[i].range.slice();
 
     subroutines.doAutoRangeAndConstraints(gd);
 
-    const changed = [];
+    const changed: string[] = [];
     for (let i = 0; i < axList.length; i++) {
         const range = axList[i].range;
         if (range[0] !== before[i][0] || range[1] !== before[i][1]) changed.push(axList[i]._id);
@@ -179,29 +196,35 @@ function updateRanges(gd) {
  * @param traces - the trace indices to update; all traces if omitted
  * @returns a promise that resolves to the graph div
  */
-module.exports = function updateCanvas(gd, traceUpdate, layoutUpdate, traces) {
-    gd = Lib.getGraphDiv(gd);
+export default function updateCanvas(
+    gdOrId: GraphDiv | string,
+    traceUpdate?: Record<string, any>,
+    layoutUpdate?: Record<string, any>,
+    traces?: number | number[]
+): Promise<GraphDiv> {
+    const gd: GraphDiv = Lib.getGraphDiv(gdOrId);
     helpers.clearPromiseQueue(gd);
 
-    traceUpdate = Lib.isPlainObject(traceUpdate) ? traceUpdate : {};
-    layoutUpdate = Lib.isPlainObject(layoutUpdate) ? layoutUpdate : {};
+    const traceObj: Record<string, any> = Lib.isPlainObject(traceUpdate) ? traceUpdate! : {};
+    const layoutObj: Record<string, any> = Lib.isPlainObject(layoutUpdate) ? layoutUpdate! : {};
 
-    const fallback = () => Registry.call('update', gd, traceUpdate, layoutUpdate, traces);
+    const fallback = (): Promise<GraphDiv> => (Registry as any).call('update', gd, traceObj, layoutObj, traces);
 
     if (!gd._fullLayout || !gd._fullData || !gd.calcdata || !canvasLayer.hasCanvas(gd)) return fallback();
     if (gd._transitioning || gd._dragging) return fallback();
 
-    let indices = traces;
-    if (indices === undefined || indices === null) indices = gd.data.map((_, i) => i);
-    else if (!Array.isArray(indices)) indices = [indices];
-    indices = indices.map((i) => (i < 0 ? gd.data.length + i : i));
+    const nTraces = (gd.data || []).length;
+    let indices: number[];
+    if (traces === undefined || traces === null) indices = Array.from({ length: nTraces }, (_, i) => i);
+    else indices = Array.isArray(traces) ? traces : [traces];
+    indices = indices.map((i) => (i < 0 ? nTraces + i : i));
 
-    const plan = planTraceUpdate(gd, traceUpdate, indices);
-    const layoutKeys = planLayoutUpdate(layoutUpdate);
+    const plan = planTraceUpdate(gd, traceObj, indices);
+    const layoutKeys = planLayoutUpdate(layoutObj);
     if (!plan || !layoutKeys) return fallback();
 
     if (!applyTraceUpdate(gd, plan)) return fallback();
-    applyLayoutUpdate(gd, layoutKeys, layoutUpdate);
+    applyLayoutUpdate(gd, layoutKeys, layoutObj);
 
     recalcTraces(gd, plan);
     if (layoutKeys.indexOf('shapes') !== -1) Registry.getComponentMethod('shapes', 'calcAutorange')(gd);
@@ -214,4 +237,4 @@ module.exports = function updateCanvas(gd, traceUpdate, layoutUpdate, traces) {
     canvasLayer.repaint(gd);
 
     return Promise.resolve(gd);
-};
+}

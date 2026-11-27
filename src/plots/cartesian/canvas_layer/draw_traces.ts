@@ -1,17 +1,41 @@
-'use strict';
+import Lib from '../../../lib';
+import Color from '../../../components/color';
+import Drawing from '../../../components/drawing';
+import { BADNUM } from '../../../constants/numerical';
+import errorBarsPlot from '../../../components/errorbars/plot';
+import subTypes from '../../../traces/scatter/subtypes';
+import linePoints from '../../../traces/scatter/line_points';
+import linkTraces from '../../../traces/scatter/link_traces';
+import type { CalcData } from '../../../types/core/data.internal';
+import type { GraphDiv } from '../../../types/core/graph-div.internal';
+import * as text from './text';
 
-const Lib = require('../../../lib');
-const Color = require('../../../components/color');
-const Drawing = require('../../../components/drawing');
-const { BADNUM } = require('../../../constants/numerical');
+/** The calcdata of one trace: cd[0].trace is the full trace. */
+type CalcTrace = CalcData[];
+type Point = [number, number];
+type PathFn = (pts: Point[]) => string;
 
-const { errorCoords } = require('../../../components/errorbars/plot');
-const subTypes = require('../../../traces/scatter/subtypes');
-const text = require('./text');
-const linePoints = require('../../../traces/scatter/line_points');
-const linkTraces = require('../../../traces/scatter/link_traces');
+/** The pixel geometry of one trace on its subplot. */
+interface TraceGeometry {
+    cd: CalcTrace;
+    trace: any;
+    segments: Point[][];
+    linePaths: string[] | null;
+    fullpath: string;
+    revpath: string;
+    ownFillPath: string;
+    nextFillPath: string;
+}
 
-const STEP_SHAPES = { hv: 1, vh: 1, hvh: 1, vhv: 1 };
+interface BatchStyle {
+    fill: string | null;
+    stroke: string;
+    lineWidth: number;
+    alpha: number;
+}
+
+const errorCoords: (d: CalcData, xa: any, ya: any) => any = (errorBarsPlot as any).errorCoords;
+const STEP_SHAPES: Record<string, true> = { hv: true, vh: true, hvh: true, vhv: true };
 
 /**
  * Convert a plotly dash value to a canvas line dash array.
@@ -20,7 +44,7 @@ const STEP_SHAPES = { hv: 1, vh: 1, hvh: 1, vhv: 1 };
  * @param lineWidth - the line width in px
  * @returns the segment lengths for ctx.setLineDash
  */
-function dashArray(dash, lineWidth) {
+export function dashArray(dash: string | undefined, lineWidth: number): number[] {
     const str = Drawing.dashStyle(dash || 'solid', lineWidth);
     if (!str) return [];
 
@@ -37,14 +61,15 @@ function dashArray(dash, lineWidth) {
  * Make the path builders for one line shape. The builders match the ones
  * that the SVG scatter plot uses, so fills join the same way.
  */
-function makePathFns(line) {
-    let pathfn, revpathbase;
+function makePathFns(line: { shape: string; smoothing?: number }): { pathfn: PathFn; revpathfn: PathFn } {
+    let pathfn: PathFn;
+    let revpathbase: PathFn;
 
     if (STEP_SHAPES[line.shape]) {
         pathfn = Drawing.steps(line.shape);
         revpathbase = Drawing.steps(line.shape.split('').reverse().join(''));
     } else if (line.shape === 'spline') {
-        pathfn = revpathbase = (pts) => {
+        pathfn = revpathbase = (pts: Point[]) => {
             const pLast = pts[pts.length - 1];
             if (pts.length > 1 && pts[0][0] === pLast[0] && pts[0][1] === pLast[1]) {
                 return Drawing.smoothclosed(pts.slice(1), line.smoothing);
@@ -52,11 +77,11 @@ function makePathFns(line) {
             return Drawing.smoothopen(pts, line.smoothing);
         };
     } else {
-        pathfn = revpathbase = (pts) => 'M' + pts.join('L');
+        pathfn = revpathbase = (pts: Point[]) => 'M' + pts.join('L');
     }
 
     // reverses pts in place
-    const revpathfn = (pts) => revpathbase(pts.reverse());
+    const revpathfn: PathFn = (pts) => revpathbase(pts.reverse());
 
     return { pathfn, revpathfn };
 }
@@ -65,15 +90,15 @@ function makePathFns(line) {
  * Compute the pixel geometry of one trace: the line segments, and the
  * path strings that fills need.
  */
-function computeGeometry(cd, plotinfo) {
-    const trace = cd[0].trace;
+function computeGeometry(cd: CalcTrace, plotinfo: any): TraceGeometry {
+    const trace: any = cd[0].trace;
     const xa = plotinfo.xaxis;
     const ya = plotinfo.yaxis;
     const line = trace.line || {};
     const hasLines = subTypes.hasLines(trace);
     const hasFill = trace.fill && trace.fill !== 'none';
 
-    const geom = {
+    const geom: TraceGeometry = {
         cd,
         trace,
         segments: [],
@@ -172,13 +197,13 @@ function computeGeometry(cd, plotinfo) {
     return geom;
 }
 
-function fillPath(ctx, d, color) {
+function fillPath(ctx: CanvasRenderingContext2D, d: string, color: string | undefined): void {
     if (!d || !color) return;
     ctx.fillStyle = color;
     ctx.fill(new Path2D(d));
 }
 
-function strokeLines(ctx, geom) {
+function strokeLines(ctx: CanvasRenderingContext2D, geom: TraceGeometry): void {
     const trace = geom.trace;
     const line = trace.line;
     const segments = geom.segments;
@@ -211,19 +236,19 @@ function strokeLines(ctx, geom) {
  * Paint the markers of one trace. Consecutive markers with the same style
  * go into one path, so a uniform trace takes one fill call.
  */
-function drawMarkers(ctx, cd, plotinfo, clipped) {
-    const trace = cd[0].trace;
+function drawMarkers(ctx: CanvasRenderingContext2D, cd: CalcTrace, plotinfo: any, clipped: boolean): void {
+    const trace: any = cd[0].trace;
     const marker = trace.marker;
     const xa = plotinfo.xaxis;
     const ya = plotinfo.yaxis;
-    const fns = Drawing.makePointStyleFns(trace);
+    const fns: any = Drawing.makePointStyleFns(trace);
     const markerLine = marker.line || {};
     const markerColorIsArray = Lib.isArrayOrTypedArray(marker.color);
-    const pathCache = {};
+    const pathCache: Record<string, Path2D> = {};
 
-    let batch = null;
+    let batch: Path2D | null = null;
     let batchKey = '';
-    let batchStyle = null;
+    let batchStyle: BatchStyle = { fill: null, stroke: '', lineWidth: 0, alpha: 1 };
 
     const flush = () => {
         if (!batch) return;
@@ -301,15 +326,15 @@ function drawMarkers(ctx, cd, plotinfo, clipped) {
                 alpha: baseAlpha * (opacity === undefined ? 1 : opacity)
             };
         }
-        batch.addPath(symPath, { a: 1, b: 0, c: 0, d: 1, e: px, f: py });
+        batch!.addPath(symPath, { a: 1, b: 0, c: 0, d: 1, e: px, f: py });
     }
 
     flush();
     ctx.globalAlpha = baseAlpha;
 }
 
-function strokeErrorBars(ctx, cd, plotinfo) {
-    const trace = cd[0].trace;
+function strokeErrorBars(ctx: CanvasRenderingContext2D, cd: CalcTrace, plotinfo: any): void {
+    const trace: any = cd[0].trace;
     const yObj = trace.error_y || {};
     let xObj = trace.error_x || {};
     if (!yObj.visible && !xObj.visible) return;
@@ -322,7 +347,7 @@ function strokeErrorBars(ctx, cd, plotinfo) {
     ctx.setLineDash([]);
     ctx.lineCap = 'butt';
 
-    const pass = (obj, isY) => {
+    const pass = (obj: any, isY: boolean) => {
         if (!obj.visible || !obj.thickness) return;
         ctx.beginPath();
         for (let i = 0; i < cd.length; i++) {
@@ -361,8 +386,14 @@ function strokeErrorBars(ctx, cd, plotinfo) {
 /**
  * Paint the text of each point, placed as SVG scatter places it.
  */
-function drawText(ctx, cd, plotinfo, clipped, fullLayout) {
-    const trace = cd[0].trace;
+function drawText(
+    ctx: CanvasRenderingContext2D,
+    cd: CalcTrace,
+    plotinfo: any,
+    clipped: boolean,
+    fullLayout: any
+): void {
+    const trace: any = cd[0].trace;
     const xa = plotinfo.xaxis;
     const ya = plotinfo.yaxis;
     const textfont = trace.textfont;
@@ -406,7 +437,7 @@ function drawText(ctx, cd, plotinfo, clipped, fullLayout) {
     }
 }
 
-function getCanvasCalcdata(gd, subplotId) {
+function getCanvasCalcdata(gd: GraphDiv, subplotId: string): CalcTrace[] {
     const calcdata = gd.calcdata || [];
     const out = [];
     for (let i = 0; i < calcdata.length; i++) {
@@ -418,7 +449,11 @@ function getCanvasCalcdata(gd, subplotId) {
         out.push(cd);
     }
     // stable sort, so equal zorder keeps the trace order
-    out.sort((a, b) => (a[0].trace.zorder || 0) - (b[0].trace.zorder || 0) || a[0].trace.index - b[0].trace.index);
+    out.sort((a, b) => {
+        const ta: any = a[0].trace;
+        const tb: any = b[0].trace;
+        return (ta.zorder || 0) - (tb.zorder || 0) || ta.index - tb.index;
+    });
     return out;
 }
 
@@ -430,8 +465,8 @@ function getCanvasCalcdata(gd, subplotId) {
  * @param gd - the graph div
  * @param ctx - the 2D context, scaled to CSS pixels
  */
-module.exports = function drawTraces(gd, ctx) {
-    const fullLayout = gd._fullLayout;
+export default function drawTraces(gd: GraphDiv, ctx: CanvasRenderingContext2D): void {
+    const fullLayout: any = gd._fullLayout;
     const subplots = fullLayout._subplots.cartesian || [];
 
     for (let s = 0; s < subplots.length; s++) {
@@ -495,6 +530,4 @@ module.exports = function drawTraces(gd, ctx) {
 
         ctx.restore();
     }
-};
-
-module.exports.dashArray = dashArray;
+}

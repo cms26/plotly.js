@@ -1,12 +1,19 @@
-'use strict';
+import { getFromId } from '../axis_ids';
+import helpers from '../../../components/shapes/helpers';
+import labels from '../../../components/shapes/display_labels';
+import type { GraphDiv } from '../../../types/core/graph-div.internal';
+import { isCanvasShape } from './eligibility';
+import { dashArray } from './draw_traces';
+import * as text from './text';
 
-const Axes = require('../axes');
-const helpers = require('../../../components/shapes/helpers');
-const labels = require('../../../components/shapes/display_labels');
+interface ClipRect {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+}
 
-const { isCanvasShape } = require('./eligibility');
-const { dashArray } = require('./draw_traces');
-const text = require('./text');
+const shapeLabels: any = labels;
 
 /**
  * Get the clip rectangle of a shape in figure pixels. The rectangle
@@ -14,8 +21,8 @@ const text = require('./text');
  *
  * @returns the rectangle, or null if the shape is not clipped
  */
-function getClipRect(gd, options) {
-    const fullLayout = gd._fullLayout;
+function getClipRect(gd: GraphDiv, options: any): ClipRect | null {
+    const fullLayout: any = gd._fullLayout;
     const xref = options.xref;
     const yref = options.yref;
 
@@ -28,8 +35,8 @@ function getClipRect(gd, options) {
 
     const xId = (clipAxes.match(/x[0-9]*/) || [])[0];
     const yId = (clipAxes.match(/y[0-9]*/) || [])[0];
-    const xa = xId && Axes.getFromId(gd, xId);
-    const ya = yId && Axes.getFromId(gd, yId);
+    const xa: any = xId && getFromId(gd, xId);
+    const ya: any = yId && getFromId(gd, yId);
 
     return {
         x: xa ? xa._offset : 0,
@@ -39,15 +46,15 @@ function getClipRect(gd, options) {
     };
 }
 
-function drawLabel(gd, ctx, options) {
-    const label = labels.getLabelText(gd, options);
+function drawLabel(gd: GraphDiv, ctx: CanvasRenderingContext2D, options: any): void {
+    const label = shapeLabels.getLabelText(gd, options);
     if (!label) return;
 
     const font = options.label.font;
-    const bounds = labels.getShapeBounds(gd, options);
-    const angle = labels.getLabelAngle(options, bounds);
+    const bounds = shapeLabels.getShapeBounds(gd, options);
+    const angle = shapeLabels.getLabelAngle(options, bounds);
     const block = text.measure(label, font);
-    const pos = labels.calcTextPosition(bounds.x0, bounds.y0, bounds.x1, bounds.y1, options, angle, block);
+    const pos = shapeLabels.calcTextPosition(bounds.x0, bounds.y0, bounds.x1, bounds.y1, options, angle, block);
 
     ctx.save();
     if (angle) {
@@ -67,8 +74,8 @@ function drawLabel(gd, ctx, options) {
  * @param ctx - the 2D context, scaled to CSS pixels
  * @param above - true to paint the 'above' layer
  */
-module.exports = function drawShapes(gd, ctx, above) {
-    const shapes = gd._fullLayout.shapes || [];
+export default function drawShapes(gd: GraphDiv, ctx: CanvasRenderingContext2D, above: boolean): void {
+    const shapes: any[] = (gd._fullLayout as any).shapes || [];
 
     for (let i = 0; i < shapes.length; i++) {
         const options = shapes[i];
@@ -112,4 +119,4 @@ module.exports = function drawShapes(gd, ctx, above) {
         drawLabel(gd, ctx, options);
         ctx.restore();
     }
-};
+}
