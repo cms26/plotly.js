@@ -1112,7 +1112,9 @@ describe('Plotly.updateCanvas', () => {
 
         expect(gd.data[0].y).toEqual([8, 8]);
         expect(gd._fullData[0].y).toEqual([8, 8]);
-        expect(gd.calcdata[0][1].y).toBe(8);
+        // a lines-only trace keeps its coordinate arrays instead of one object per point
+        expect(gd.calcdata[0].length).toBe(1);
+        expect(gd.calcdata[0][0]._canvasLines.ys[1]).toBe(8);
         expect(gd._fullLayout.yaxis.range).toEqual([0, 10]);
         expect(drawSpy).not.toHaveBeenCalled();
         expect(fallbacks()).toBe(0);
@@ -1424,5 +1426,287 @@ describe('Plotly.updateCanvas', () => {
         await Plotly.newPlot(gd, [{ type: 'scattercanvas', y: [0, 1] }]);
         const out = await Plotly.updateCanvas(gd, { y: [[1, 1]] }, {}, [0]);
         expect(out).toBe(gd);
+    });
+});
+
+describe('Plotly.batchCanvas', () => {
+    let gd;
+
+    beforeEach(() => {
+        gd = createGraphDiv();
+    });
+
+    afterEach(() => {
+        Plotly.purge(gd);
+        destroyGraphDiv();
+    });
+
+    // the canvas layer clears itself once per repaint
+    function countRepaints() {
+        canvasLayer.flush(gd);
+        const ctx = gd.querySelector('canvas.canvas-layer').getContext('2d');
+        return spyOn(ctx, 'clearRect').and.callThrough();
+    }
+
+    async function plot() {
+        await Plotly.newPlot(
+            gd,
+            [
+                { type: 'scattercanvas', x: [0, 10], y: [2, 2], mode: 'lines', line: { color: 'red', width: 6 } },
+                { type: 'heatmapcanvas', z: [[1, 2]], y: [0], showscale: false }
+            ],
+            pixelLayout({ yaxis2: { range: [-1, 10] } })
+        );
+    }
+
+    it('paints once for several fast-path calls', async () => {
+        await plot();
+        const spy = countRepaints();
+
+        await Plotly.updateCanvas(gd, { y: [[8, 8]] }, {}, [0]);
+        await Plotly.extendCanvas(gd, { z: [[[3, 4]]], y: [[1]] }, [1]);
+        expect(spy).toHaveBeenCalledTimes(2);
+
+        spy.calls.reset();
+        await Plotly.batchCanvas(gd, () => {
+            Plotly.updateCanvas(gd, { y: [[5, 5]] }, {}, [0]);
+            Plotly.extendCanvas(gd, { z: [[[5, 6]]], y: [[2]] }, [1]);
+        });
+        expect(spy).toHaveBeenCalledTimes(1);
+        expectColor(dataPixel(gd, 5, 5), RED);
+    });
+
+    it('paints once at the end of nested and async batches', async () => {
+        await plot();
+        const spy = countRepaints();
+
+        await Plotly.batchCanvas(gd, async () => {
+            await Plotly.updateCanvas(gd, { y: [[3, 3]] }, {}, [0]);
+            await Plotly.batchCanvas(gd, () => Plotly.updateCanvas(gd, { y: [[4, 4]] }, {}, [0]));
+            expect(spy).toHaveBeenCalledTimes(0);
+        });
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(gd._canvasBatch).toBe(0);
+    });
+
+    it('closes the batch when the updates throw', async () => {
+        await plot();
+        expect(() =>
+            Plotly.batchCanvas(gd, () => {
+                Plotly.updateCanvas(gd, { y: [[3, 3]] }, {}, [0]);
+                throw new Error('boom');
+            })
+        ).toThrowError('boom');
+        expect(gd._canvasBatch).toBe(0);
+        expectColor(dataPixel(gd, 5, 3), RED);
+    });
+});
+
+describe('scattercanvas dense lines', () => {
+    let gd;
+
+    beforeEach(() => {
+        gd = createGraphDiv();
+    });
+
+    afterEach(() => {
+        Plotly.purge(gd);
+        destroyGraphDiv();
+    });
+
+    function noise(n, seed) {
+        const y = new Float64Array(n);
+        let v = seed;
+        for (let i = 0; i < n; i++) {
+            v = (v * 9301 + 49297) % 233280;
+            y[i] = 2 + 2 * (v / 233280);
+        }
+        return y;
+    }
+
+    it('keeps a one-point peak in a dense line', async () => {
+        const n = 20000;
+        const x = Float64Array.from({ length: n }, (_, i) => (i * 10) / n);
+        const y = noise(n, 7);
+        y[12345] = 9;
+        await Plotly.newPlot(
+            gd,
+            [{ type: 'scattercanvas', x, y, mode: 'lines', line: { color: 'red', width: 2 } }],
+            pixelLayout()
+        );
+
+        // the column of the peak is painted near y = 8.5
+        const peak = dataToPx(gd, x[12345], 8.5);
+        let hit = 0;
+        for (let dx = -1; dx <= 1; dx++) if (readPixel(gd, peak[0] + dx, peak[1])[3] > 100) hit++;
+        expect(hit).toBeGreaterThan(0);
+    });
+
+    it('paints a dense line like the SVG scatter line', async () => {
+        const n = 20000;
+        const x = Array.from({ length: n }, (_, i) => (i * 10) / n);
+        const y = Array.from(noise(n, 3));
+        const lay = pixelLayout();
+        await Plotly.newPlot(
+            gd,
+            [{ type: 'scattercanvas', x, y, mode: 'lines', line: { color: 'red', width: 1 } }],
+            lay
+        );
+        const canvasDark = countInk(gd);
+
+        Plotly.purge(gd);
+        await Plotly.newPlot(gd, [{ type: 'scatter', x, y, mode: 'lines', line: { color: 'red', width: 1 } }], lay);
+        const url = await Plotly.toImage(gd, { format: 'png', width: 400, height: 300 });
+        const svgDark = await countInkInImage(url, gd);
+
+        // the decimated line covers about the same pixels as the full line
+        expect(Math.abs(canvasDark - svgDark) / svgDark).toBeLessThan(0.15);
+    });
+
+    it('draws dense lines that are not monotonic in x', async () => {
+        const n = 5000;
+        const x = Array.from({ length: n }, (_, i) => 5 + 4 * Math.cos((i / n) * 2 * Math.PI));
+        const y = Array.from({ length: n }, (_, i) => 5 + 4 * Math.sin((i / n) * 2 * Math.PI));
+        await Plotly.newPlot(
+            gd,
+            [{ type: 'scattercanvas', x, y, mode: 'lines', line: { color: 'red', width: 4 } }],
+            pixelLayout()
+        );
+        // the stroke is tangent to the sampled column there, so allow antialiasing
+        expect(dataPixel(gd, 9, 5)[3]).toBeGreaterThan(150, 'right of the circle');
+        expect(dataPixel(gd, 1, 5)[3]).toBeGreaterThan(150, 'left of the circle');
+        expectColor(dataPixel(gd, 5, 5), BLANK, 'center');
+    });
+
+    it('breaks a dense line at gaps', async () => {
+        const n = 5000;
+        const x = Array.from({ length: n }, (_, i) => (i * 10) / n);
+        const y = x.map((v) => (v > 4 && v < 6 ? null : 5));
+        await Plotly.newPlot(
+            gd,
+            [{ type: 'scattercanvas', x, y, mode: 'lines', line: { color: 'red', width: 6 } }],
+            pixelLayout()
+        );
+        expectColor(dataPixel(gd, 5, 5), BLANK, 'gap');
+        expectColor(dataPixel(gd, 2, 5), RED, 'before the gap');
+        expectColor(dataPixel(gd, 8, 5), RED, 'after the gap');
+    });
+
+    it('draws a zoomed-in dense line through the view edges', async () => {
+        const n = 20000;
+        const x = Array.from({ length: n }, (_, i) => (i * 100) / n);
+        const y = x.map(() => 5);
+        await Plotly.newPlot(
+            gd,
+            [{ type: 'scattercanvas', x, y, mode: 'lines', line: { color: 'red', width: 6 } }],
+            pixelLayout({ xaxis: { range: [40.001, 40.009] } })
+        );
+        const xa = gd._fullLayout.xaxis;
+        const py = dataToPx(gd, 40.005, 5)[1];
+        expectColor(readPixel(gd, xa._offset + 1, py), RED, 'left edge');
+        expectColor(readPixel(gd, xa._offset + xa._length - 1, py), RED, 'right edge');
+    });
+
+    function countInk(gd) {
+        canvasLayer.flush(gd);
+        const c = gd.querySelector('canvas.canvas-layer');
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        const ratio = c.width / gd._fullLayout.width;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 64 && d[i] > 150 && d[i + 1] < 120) n++;
+        return n / (ratio * ratio);
+    }
+
+    async function countInkInImage(url) {
+        const img = new Image();
+        await new Promise((resolve, reject) => {
+            img.onload = resolve;
+            img.onerror = reject;
+            img.src = url;
+        });
+        const c = document.createElement('canvas');
+        c.width = 400;
+        c.height = 300;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0);
+        const d = ctx.getImageData(0, 0, 400, 300).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] > 150 && d[i + 1] < 120 && d[i + 2] < 120) n++;
+        return n;
+    }
+});
+
+describe('scattercanvas lazy calcdata', () => {
+    let gd;
+
+    beforeEach(() => {
+        gd = createGraphDiv();
+    });
+
+    afterEach(() => {
+        Plotly.purge(gd);
+        destroyGraphDiv();
+    });
+
+    it('keeps coordinate arrays for lines-only traces on the fast path', async () => {
+        const y = new Float32Array([1, 5, 2, 8, 3]);
+        await Plotly.newPlot(gd, [{ type: 'scattercanvas', y: [0, 0, 0, 0, 0], mode: 'lines' }], pixelLayout());
+        await Plotly.updateCanvas(gd, { y: [y] }, {}, [0]);
+
+        expect(gd.calcdata[0].length).toBe(1);
+        expect(gd.calcdata[0][0]._canvasLines.ys).toBe(y);
+    });
+
+    it('autoranges like a full calc', async () => {
+        const data = [{ type: 'scattercanvas', x: [0, 1, 2, 3], y: [0, 0, 0, 0], mode: 'lines', fill: 'tozeroy' }];
+        await Plotly.newPlot(gd, Lib.extendDeep([], data));
+        await Plotly.updateCanvas(gd, { y: [[-3, 7, 2, 4]] }, {}, [0]);
+        const fast = [gd._fullLayout.xaxis.range.slice(), gd._fullLayout.yaxis.range.slice()];
+
+        Plotly.purge(gd);
+        data[0].y = [-3, 7, 2, 4];
+        await Plotly.newPlot(gd, data);
+        expect(fast).toEqual([gd._fullLayout.xaxis.range, gd._fullLayout.yaxis.range]);
+    });
+
+    it('builds the full calcdata for hover', async () => {
+        await Plotly.newPlot(
+            gd,
+            [{ type: 'scattercanvas', x: [1, 2, 3], y: [0, 0, 0], mode: 'lines', customdata: ['a', 'b', 'c'] }],
+            pixelLayout()
+        );
+        await Plotly.updateCanvas(gd, { y: [[4, 6, 5]] }, {}, [0]);
+        Plotly.Fx.hover(gd, { xval: 2, yval: 6 }, 'xy');
+
+        expect(gd._hoverdata[0].pointNumber).toBe(1);
+        expect(gd._hoverdata[0].y).toBe(6);
+        expect(gd._hoverdata[0].customdata).toBe('b');
+        expect(gd.calcdata[0].length).toBe(3);
+    });
+
+    it('builds the full calcdata for selection, which selects no points of a lines-only trace, as scatter', async () => {
+        await Plotly.newPlot(
+            gd,
+            [{ type: 'scattercanvas', x: [2, 8], y: [5, 5], mode: 'lines' }],
+            pixelLayout({ dragmode: 'select' })
+        );
+        await Plotly.updateCanvas(gd, { y: [[5, 5]] }, {}, [0]);
+        let selected = null;
+        gd.on('plotly_selected', (d) => {
+            selected = d;
+        });
+        const a = dataToPx(gd, 1, 7);
+        const b = dataToPx(gd, 4, 3);
+        dragPath(gd, [a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], b]);
+        await delay(100)();
+
+        expect(gd.calcdata[0].length).toBe(2);
+        expect(selected ? selected.points.length : 0).toBe(0);
+    });
+
+    it('keeps full calcdata for traces with markers', async () => {
+        await Plotly.newPlot(gd, [{ type: 'scattercanvas', y: [0, 0, 0], mode: 'lines+markers' }], pixelLayout());
+        await Plotly.updateCanvas(gd, { y: [[1, 2, 3]] }, {}, [0]);
+        expect(gd.calcdata[0].length).toBe(3);
     });
 });

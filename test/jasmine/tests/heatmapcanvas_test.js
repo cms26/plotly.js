@@ -771,3 +771,93 @@ describe('heatmapcanvas fast paths', () => {
         expect(fallbacks()).toBe(1);
     });
 });
+
+describe('heatmapcanvas mip levels', () => {
+    let gd;
+
+    beforeEach(() => {
+        gd = createGraphDiv();
+    });
+
+    afterEach(() => {
+        Plotly.purge(gd);
+        destroyGraphDiv();
+    });
+
+    const COLS = 4096;
+
+    // a noise floor at 0 with a one-column carrier at 10
+    function wideRow(carrier) {
+        const r = new Float32Array(COLS);
+        r[carrier] = 10;
+        return r;
+    }
+
+    function hotPixelsAt(col) {
+        const xa = gd._fullLayout.xaxis;
+        const ya = gd._fullLayout.yaxis;
+        const x = xa._offset + xa.c2p(col);
+        let hot = 0;
+        for (let dx = -1; dx <= 1; dx++) {
+            for (let y = ya._offset + 5; y < ya._offset + ya._length - 5; y += 4) {
+                const c = readPixel(gd, x + dx, y);
+                if (c[0] > 200 && c[2] < 100) hot++;
+            }
+        }
+        return hot;
+    }
+
+    async function plotWide(rows) {
+        const z = [];
+        for (let i = 0; i < rows; i++) z.push(wideRow(1234));
+        await Plotly.newPlot(
+            gd,
+            [
+                {
+                    type: 'heatmapcanvas',
+                    z,
+                    zmin: 0,
+                    zmax: 10,
+                    colorscale: [
+                        [0, 'blue'],
+                        [1, 'red']
+                    ],
+                    showscale: false
+                }
+            ],
+            layout()
+        );
+        canvasLayer.flush(gd);
+    }
+
+    it('keeps one-column peaks of a texture wider than the screen', async () => {
+        await plotWide(20);
+        const texture = gd._fullData[0]._canvasHeatmap;
+        expect(texture.mips.length).toBeGreaterThan(0);
+        expect(hotPixelsAt(1234)).toBeGreaterThan(0);
+    });
+
+    it('updates the mip levels on append and recolor', async () => {
+        await plotWide(20);
+        await Plotly.extendCanvas(gd, { z: [[wideRow(3000)]] }, [0], 20);
+        await Plotly.extendCanvas(gd, { z: [[wideRow(3000)]] }, [0], 20);
+        expect(hotPixelsAt(3000)).toBeGreaterThan(0);
+
+        await Plotly.updateCanvas(gd, { zmin: [-1000], zmax: [1000] }, {}, [0]);
+        expect(hotPixelsAt(1234)).toBe(0);
+    });
+
+    it('draws from the full texture when zoomed in', async () => {
+        await plotWide(20);
+        await Plotly.relayout(gd, { 'xaxis.range': [1200, 1300] });
+        canvasLayer.flush(gd);
+        expect(hotPixelsAt(1234)).toBeGreaterThan(0);
+        expect(hotPixelsAt(1250)).toBe(0);
+    });
+
+    it('does not build mip levels for narrow textures', async () => {
+        await Plotly.newPlot(gd, [{ type: 'heatmapcanvas', z: grid(10, 100, wave) }], layout());
+        canvasLayer.flush(gd);
+        expect(gd._fullData[0]._canvasHeatmap.mips).toBeUndefined();
+    });
+});

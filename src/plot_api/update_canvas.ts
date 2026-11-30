@@ -11,6 +11,7 @@ import Colorscale from '../components/colorscale';
 import colorscaleCalc from '../components/colorscale/calc';
 import updateEdges from './canvas_heatmap_edges';
 import { rebuildTexture, recolorTexture, textureRange } from '../plots/cartesian/canvas_layer/draw_heatmap';
+import { canUseLazy, lazyCalc } from '../traces/scattercanvas/lazy';
 import { BADNUM } from '../constants/numerical';
 import type { GraphDiv } from '../types/core/graph-div.internal';
 import type { CalcData } from '../types/core/data.internal';
@@ -316,6 +317,13 @@ function recalcTraces(gd: GraphDiv, plan: TracePlan[]): boolean {
         }
 
         trace._extremes = {};
+
+        // lines-only traces skip the per-point calcdata; hover builds it on demand
+        if (canUseLazy(trace)) {
+            calcdata[index] = lazyCalc(gd, trace);
+            continue;
+        }
+
         let cd: CalcData[] = trace._module.calc(gd, trace);
         if (!Array.isArray(cd) || !cd[0]) cd = [{ x: BADNUM, y: BADNUM }];
         if (!cd[0].t) cd[0].t = {};
@@ -325,7 +333,7 @@ function recalcTraces(gd: GraphDiv, plan: TracePlan[]): boolean {
         if (colorRange(trace) !== rangeBefore) colorsChanged = true;
     }
 
-    // heatmaps on the z fast path need no error bar or hover calc
+    // heatmaps on the z fast path and lazy lines need no error bar or hover calc
     if (!updated.length) return colorsChanged;
 
     // error bars add to trace._extremes, so give them the updated traces only
@@ -407,7 +415,7 @@ export default function updateCanvas(
     if (traceKeys.length && traceKeys.every((k) => COLOR_KEYS[k]) && !Object.keys(layoutObj).length) {
         if (!updateColors(gd, traceObj, indices)) return fallback();
         Registry.getComponentMethod('colorbar', 'draw')(gd);
-        canvasLayer.repaint(gd);
+        canvasLayer.repaintOrDefer(gd);
         return Promise.resolve(gd);
     }
 
@@ -427,7 +435,7 @@ export default function updateCanvas(
     if (layoutKeys.indexOf('shapes') !== -1) Registry.getComponentMethod('shapes', 'draw')(gd);
 
     updateRanges(gd);
-    canvasLayer.repaint(gd);
+    canvasLayer.repaintOrDefer(gd);
 
     return Promise.resolve(gd);
 }

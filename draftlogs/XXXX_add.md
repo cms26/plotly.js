@@ -1,3 +1,6 @@
 - Add `scattercanvas` trace type that paints on a 2D canvas, and `Plotly.updateCanvas` to update its data, shapes and annotations without the full redraw [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Add `heatmapcanvas` trace type that paints heatmaps on the 2D canvas, and `Plotly.extendCanvas` to append rows to canvas heatmaps and points to canvas scatter traces without the full redraw [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Let `Plotly.updateCanvas` change the color range and colorscale of `heatmapcanvas` traces without the full redraw, and replace their `z` without heatmap calc [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
+- Add `Plotly.batchCanvas` to paint the canvas once for several canvas fast-path calls [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
+- Draw dense `scattercanvas` lines with the first, last, lowest and highest point of each pixel column, and keep lines-only `scattercanvas` data as arrays after fast-path updates [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
+- Show the peak of the columns in each pixel when a `heatmapcanvas` has more columns than device pixels [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]

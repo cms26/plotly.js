@@ -58,6 +58,27 @@ The arguments follow `Plotly.extendTraces(gd, update, indices, maxPoints)`:
 
 To put time on the x axis, keep one spectrum per `z` row and set `transpose: true`. Then send `x` with the rows.
 
+**Allocate a new array for each row.** The trace keeps a reference to every row. If the app reuses one buffer, every row points at the latest data. The screen looks right until a recolor or a hover, then it shows wrong values.
+
+### A spectrum line and a waterfall in one frame
+
+Put both calls inside `Plotly.batchCanvas`, so the canvas paints once:
+
+```js
+Plotly.batchCanvas(gd, () => {
+    Plotly.updateCanvas(gd, { y: [spectrum] }, {}, [0]);
+    Plotly.extendCanvas(gd, { z: [[spectrum]] }, [1], MAX_ROWS);
+});
+```
+
+The same array can go to both traces, if the app does not change it later.
+
+### More columns than pixels
+
+When a heatmap has more columns than device pixels, plotly draws from max-reduced copies of the texture. Each copy has half the columns of the one before. Each pixel then shows the peak of its columns, so a one-bin carrier stays visible. The noise floor looks a little brighter and smoother, as with a peak detector. Between one and two columns per pixel, columns show in pairs.
+
+Data that the server downsampled to the plot width draws from the full texture.
+
 `extendCanvas` also appends points to `scattercanvas` traces. That replaces `Plotly.extendTraces` for streaming lines.
 
 ### Whole matrix per frame
@@ -120,6 +141,7 @@ Hover reads the hovered cell straight from the `z` rows of the trace. It does no
 - `zsmooth: 'best'` uses the browser's bilinear smoothing, as `'fast'` does. SVG `heatmap` computes `'best'` per pixel. The two look almost the same, except at the outer cells.
 - Cell labels (`texttemplate`) support `<br>`, `<b>` and `<i>`. Other tags drop and keep their text.
 - `heatmapcanvas` paints above the axis lines, as the `scattergl` canvas does.
+- With more columns than device pixels, each pixel shows the peak of its columns, not one sampled column.
 - The fast paths emit no `plotly_afterplot`, `plotly_restyle` or `plotly_update` events.
 - Range-slider previews do not show canvas traces.
 

@@ -10,6 +10,7 @@ import type { CalcData } from '../../../types/core/data.internal';
 import type { GraphDiv } from '../../../types/core/graph-div.internal';
 import * as text from './text';
 import { drawHeatmap } from './draw_heatmap';
+import { lineSegments, isDense } from './line_segments';
 
 /** The calcdata of one trace: cd[0].trace is the full trace. */
 type CalcTrace = CalcData[];
@@ -88,6 +89,45 @@ function makePathFns(line: { shape: string; smoothing?: number }): { pathfn: Pat
 }
 
 /**
+ * Get the segments of a linear line from coordinate arrays: the lazy
+ * calcdata of the fast path, or a dense line, which gets decimated per
+ * pixel column. Returns null for the other lines, which take linePoints.
+ */
+function linearSegments(cd: CalcTrace, trace: any, xa: any, ya: any, shape: string): Point[][] | null {
+    if (shape !== 'linear') return null;
+    const lazy = (cd[0] as any)._canvasLines;
+    const n = lazy ? lazy.n : cd.length;
+    const dense = isDense(n, xa);
+    if (!lazy && !dense) return null;
+
+    let xs: ArrayLike<any>;
+    let ys: ArrayLike<any>;
+    if (lazy) {
+        xs = lazy.xs;
+        ys = lazy.ys;
+    } else {
+        const cx = new Float64Array(n);
+        const cy = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+            const d: any = cd[i];
+            cx[i] = d.x === undefined ? NaN : d.x;
+            cy[i] = d.y === undefined ? NaN : d.y;
+        }
+        xs = cx;
+        ys = cy;
+    }
+
+    const connect = !!trace.connectgaps;
+    if (dense) {
+        const out = lineSegments(xs, ys, n, xa, ya, connect, true);
+        if (out) return out;
+        // not monotonic in x: a lazy line draws every point, a full one takes linePoints
+        if (!lazy) return null;
+    }
+    return lineSegments(xs, ys, n, xa, ya, connect, false);
+}
+
+/**
  * Compute the pixel geometry of one trace: the line segments, and the
  * path strings that fills need.
  */
@@ -116,16 +156,18 @@ function computeGeometry(cd: CalcTrace, plotinfo: any): TraceGeometry {
     }
 
     const shape = line.shape || 'linear';
-    const segments = linePoints(cd, {
-        xaxis: xa,
-        yaxis: ya,
-        trace,
-        connectGaps: trace.connectgaps,
-        baseTolerance: Math.max(line.width || 1, 3) / 4,
-        shape,
-        simplify: line.simplify,
-        fill: trace.fill
-    });
+    const segments =
+        linearSegments(cd, trace, xa, ya, shape) ||
+        linePoints(cd, {
+            xaxis: xa,
+            yaxis: ya,
+            trace,
+            connectGaps: trace.connectgaps,
+            baseTolerance: Math.max(line.width || 1, 3) / 4,
+            shape,
+            simplify: line.simplify,
+            fill: trace.fill
+        });
     geom.segments = segments;
 
     let ownFillDir = trace.fill ? trace.fill.charAt(trace.fill.length - 1) : '';

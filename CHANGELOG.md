@@ -9,6 +9,27 @@ To see all merged commits on the main branch that will be part of the next plotl
 
 where X.Y.Z is the semver of most recent plotly.js release.
 
+## Unreleased (cms26 fork)
+
+These changes are on the cms26 fork only. At a release, the build generates this file from `draftlogs/`. Remove this section then.
+
+### Added
+- `scattercanvas` trace: a 2D canvas version of `scattergl`, with every `scattergl` attribute. It also paints the shapes and annotations that the user cannot edit.
+- `heatmapcanvas` trace: a 2D canvas heatmap with every `heatmap` attribute. It replaces `heatmapgl`.
+- `Plotly.updateCanvas(gd, traceUpdate, layoutUpdate, traces)`: new data, shapes, annotations, color ranges and colorscales without the full redraw. It falls back to `Plotly.update`.
+- `Plotly.extendCanvas(gd, update, indices, maxPoints)`: appends points and heatmap rows without the full redraw. It falls back to `Plotly.extendTraces`.
+- `Plotly.batchCanvas(gd, fn)`: one canvas paint for all fast-path calls in `fn`.
+
+### Performance
+- Dense `scattercanvas` lines (more than 2 points per pixel column, x in order) draw the first, last, lowest and highest point of each column.
+- Lines-only `scattercanvas` traces keep their coordinate arrays after fast-path updates. Hover and selection build the full calcdata on demand. `gd.calcdata[i]` then has one item.
+- `heatmapcanvas` keeps max-reduced column levels and draws from them when there are more columns than device pixels. Peaks stay visible.
+- `heatmapcanvas` recolors from a `Float32Array` of values, keeps rows in a ring buffer, and hovers without a `cd0.z` rebuild.
+
+### Notes for other sessions
+- Read the "Notes for sessions that work on the canvas code" in [CLAUDE.md](CLAUDE.md) before you change this code.
+- The user guides are [lib/scattercanvas.md](lib/scattercanvas.md) and [lib/heatmapcanvas.md](lib/heatmapcanvas.md).
+
 ## [4.3.0] -- 2026-11-10
 
 ### Added

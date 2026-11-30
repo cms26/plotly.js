@@ -2,6 +2,7 @@
 
 const scatter = require('../scatter');
 const canvasLayer = require('../../plots/cartesian/canvas_layer');
+const lazy = require('./lazy');
 
 module.exports = {
     moduleType: 'trace',
@@ -18,8 +19,15 @@ module.exports = {
     plot: require('./plot').default,
     style: (gd) => canvasLayer.requestRepaint(gd),
     styleOnSelect: (gd) => canvasLayer.repaint(gd),
-    hoverPoints: scatter.hoverPoints,
-    selectPoints: scatter.selectPoints,
+    // lazy calcdata (lines-only traces on the fast path) becomes full calcdata on demand
+    hoverPoints: (pointData, xval, yval, hovermode, opts) => {
+        pointData.cd = lazy.materialize(pointData.cd);
+        return scatter.hoverPoints(pointData, xval, yval, hovermode, opts);
+    },
+    selectPoints: (searchInfo, selectionTester) => {
+        searchInfo.cd = lazy.materialize(searchInfo.cd);
+        return scatter.selectPoints(searchInfo, selectionTester);
+    },
 
     meta: {
         hrName: 'scatter_canvas',

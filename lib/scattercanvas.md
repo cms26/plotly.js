@@ -86,6 +86,29 @@ Plotly.extendCanvas(gd, { x: [[t]], y: [[value]] }, [0], MAX_POINTS);
 
 It appends to the data arrays, keeps the last `MAX_POINTS`, and takes the `updateCanvas` fast path. For heatmaps and waterfalls, read [heatmapcanvas.md](heatmapcanvas.md).
 
+### Several updates in one frame
+
+Put the calls for one frame inside `Plotly.batchCanvas(gd, fn)`. The canvas then paints once, after `fn` returns:
+
+```js
+Plotly.batchCanvas(gd, () => {
+    Plotly.updateCanvas(gd, { y: [spectrum] }, {}, [0]);
+    Plotly.updateCanvas(gd, {}, { shapes: markers });
+});
+```
+
+If `fn` returns a promise, the paint occurs when the promise settles. Batches can nest. Only the outermost batch paints.
+
+### Dense lines
+
+A line with more than two points per pixel column draws the first, last, lowest and highest point of each column. Peaks stay visible, and the line covers the same pixels. This applies to lines with `line.shape: 'linear'` and x values in order. Other lines draw every point.
+
+Data that the server downsampled to the plot width is not dense, so it draws every point.
+
+### Lines-only traces and `gd.calcdata`
+
+After a fast-path update, a trace with `mode: 'lines'`, no error bars and no `selectedpoints` keeps its coordinate arrays, not one calcdata item per point. Hover and selection build the full calcdata when they need it. Code that reads `gd.calcdata[i]` must not expect one item per point.
+
 ### What takes the fast path
 
 | Update | Fast path |
@@ -123,6 +146,7 @@ Canvas text supports `<br>`, `<b>`/`<strong>` and `<i>`/`<em>`. It ignores other
 
 - Shapes with `layer: 'below'` paint above the gridlines, not under them. Semi-transparent fills look almost the same.
 - The canvas sits above the SVG axis lines, as the `scattergl` canvas does.
+- A dense line draws four points per pixel column. See "Dense lines".
 - `updateCanvas` emits no `plotly_afterplot` or `plotly_update` events. If the app listens to these events after each data update, call the listener code directly.
 - Range-slider previews do not show `scattercanvas` traces.
 - Hover on fills (`hoveron: 'fills'`) is not available. Hover always targets points, as in `scattergl`.

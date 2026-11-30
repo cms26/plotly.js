@@ -17,6 +17,7 @@ This fork is plotly.js 4.3.0 with canvas traces for plots that update often:
 | `heatmapcanvas` trace | heatmaps, spectrograms and waterfalls. It takes every `heatmap` attribute. It replaces `heatmapgl`. | [lib/heatmapcanvas.md](lib/heatmapcanvas.md) |
 | `Plotly.updateCanvas(gd, traceUpdate, layoutUpdate, traces)` | new data arrays, shapes, annotations, and heatmap colors, without the full redraw | both guides |
 | `Plotly.extendCanvas(gd, update, indices, maxPoints)` | appended points or heatmap rows, without the full redraw | both guides |
+| `Plotly.batchCanvas(gd, fn)` | several fast-path calls in one frame, with one repaint | both guides |
 
 On a figure with a canvas trace, plotly also paints the shapes and annotations that the user cannot edit onto the canvas.
 
@@ -182,10 +183,38 @@ Change `type` only. Keep every other attribute, so that the screenshots stay com
 | `Plotly.extendTraces(gd, {z: [[row]], y: [[t]]}, [0], max)` on a spectrogram | `Plotly.extendCanvas(gd, {z: [[row]], y: [[t]]}, [0], max)` |
 | `Plotly.restyle(gd, {zmin, zmax})` from a dB range control | `Plotly.updateCanvas(gd, {zmin: [lo], zmax: [hi]}, {}, [0])` |
 | `Plotly.restyle(gd, {colorscale: name})` from a colormap control | `Plotly.updateCanvas(gd, {colorscale: [name]}, {}, [0])` |
+| a spectrum update and a waterfall append in one frame | both calls inside `Plotly.batchCanvas`, as shown below |
 
 Keep style changes, titles and axis settings on `Plotly.update` or `Plotly.relayout`. Do not mix them into the frame loop, because they make the call fall back.
 
 The fast paths emit no `plotly_afterplot`, `plotly_restyle` or `plotly_update` events. If the app listens to these events after each frame, call the listener code directly.
+
+### Spectrum display with a waterfall
+
+A spectrum analyzer shows the current spectrum as a line and appends each spectrum to a waterfall. Put both traces in one figure and share the frequency axis. Then zoom and pan move both. Update both in one batch, so the canvas paints once per frame:
+
+```js
+Plotly.newPlot(gd, [
+    { type: 'scattercanvas', x: freq, y: spectrum, mode: 'lines', yaxis: 'y' },
+    { type: 'heatmapcanvas', z: history, x0: f0, dx: df, zmin: -100, zmax: -40, yaxis: 'y2' }
+], {
+    xaxis: { anchor: 'y2' },
+    yaxis: { domain: [0.62, 1], range: [-100, -40] },
+    yaxis2: { domain: [0, 0.58] }
+});
+
+function onSpectrum(spectrum) {
+    Plotly.batchCanvas(gd, () => {
+        Plotly.updateCanvas(gd, { y: [spectrum] }, {}, [0]);
+        Plotly.extendCanvas(gd, { z: [[spectrum]] }, [1], MAX_ROWS);
+    });
+}
+```
+
+- **Allocate a new array for each spectrum.** The waterfall keeps a reference to every row. If the app reuses one buffer, every row points at the latest spectrum. The screen looks right until a recolor or a hover, then it shows wrong values. The same array can go to both traces, as long as the app does not change it later.
+- Send typed arrays, such as `Float32Array`, without a copy.
+- Data that the server downsampled to the window width draws at full resolution.
+- Wider data is handled in plotly. The line keeps the first, last, lowest and highest point of each pixel column, so peaks stay. The waterfall draws from max-reduced copies, so a one-bin carrier stays visible. With more than one bin per device pixel, each waterfall pixel shows the peak of its bins, as a spectrum analyzer's peak detector does. The noise floor then looks a little brighter and smoother.
 
 ### Spectrogram and waterfall setup
 
@@ -207,6 +236,14 @@ Measured in headless Chrome. Use them to check that the fast paths are in use, n
 | the same: colormap change | — | about 14 ms with `Plotly.updateCanvas` |
 | the same: hover right after a new row | about 55 ms | about 2 ms |
 
+Spectrum line plus a 600-row waterfall in one figure, one spectrum per frame, in `Plotly.batchCanvas`:
+
+| Bins | Both calls, separate | Both calls, in `batchCanvas` | One repaint, such as a pan frame |
+|---|---|---|---|
+| 1,024 | 1.9–3.4 ms | 0.8 ms | 0.4 ms |
+| 8,192 | 5.8–16 ms | 3.3 ms | 1.4 ms |
+| 32,768 | 13–24 ms | 8.9 ms | 4.7 ms |
+
 If a frame costs much more than these numbers, an update probably falls back. Count the `plotly_update` events, or set a breakpoint in `Plotly.update` and `Plotly.extendTraces`.
 
 ### Known differences from the SVG traces
@@ -216,6 +253,9 @@ If a frame costs much more than these numbers, an update probably falls back. Co
 - Canvas text supports `<br>`, `<b>` and `<i>`. It drops other tags and keeps their text.
 - Shapes and annotations that the user can edit stay in SVG. So do annotations with `hovertext`, `captureevents`, links or MathJax.
 - `heatmapcanvas` with `zsmooth: 'best'` uses the browser's smoothing, as `'fast'` does.
+- A `scattercanvas` line with more than two points per pixel column draws the first, last, lowest and highest point of each column. It covers the same pixels as the full line.
+- A `heatmapcanvas` with more columns than device pixels shows the peak of the columns in each pixel.
+- After a fast-path update, a lines-only `scattercanvas` trace keeps its coordinate arrays, not one calcdata item per point. Hover and selection build the full calcdata when they need it. Code that reads `gd.calcdata` directly must not expect one item per point.
 - Range-slider previews do not show canvas traces.
 
 ## Step 7: verify
@@ -236,3 +276,45 @@ If a frame costs much more than these numbers, an update probably falls back. Co
 - Report each update call that falls back to the full pipeline, and why.
 - Report every item from "Known differences from the SVG traces" that affects the app.
 - Never state that a plot matches or that a frame time improved unless you measured it.
+
+# Notes for sessions that work on the canvas code
+
+Read this before you change the canvas traces or the fast paths. Follow @AGENTS.md for the process. [CHANGELOG.md](CHANGELOG.md) lists the fork changes under "Unreleased (cms26 fork)".
+
+## Where the code is
+
+| File | Role |
+|---|---|
+| `src/plots/cartesian/canvas_layer/index.ts` | the canvas element, `repaint`, `requestRepaint` (one per microtask), `repaintOrDefer` (for `batchCanvas`), `flush` |
+| `src/plots/cartesian/canvas_layer/eligibility.ts` | which shapes and annotations go on the canvas |
+| `src/plots/cartesian/canvas_layer/draw_traces.ts` | the paint order per subplot, scatter geometry, markers, text, error bars |
+| `src/plots/cartesian/canvas_layer/line_segments.ts` | the M4 decimation of dense linear lines |
+| `src/plots/cartesian/canvas_layer/draw_heatmap.ts` | the heatmap texture: lookup table, ring buffer, `Float32Array` values, column mip levels, hover view |
+| `src/plots/cartesian/canvas_layer/draw_shapes.ts`, `draw_annotations.ts`, `text.ts` | shapes, annotations and text on the canvas |
+| `src/plot_api/update_canvas.ts`, `extend_canvas.ts`, `batch_canvas.ts` | the fast paths |
+| `src/plot_api/canvas_heatmap_edges.ts` | the heatmap cell edges for the fast paths |
+| `src/traces/scattercanvas/lazy.ts` | the lazy calcdata of lines-only traces |
+| `src/traces/heatmapcanvas/hover.ts` | heatmap hover without a `cd0.z` rebuild |
+
+The trace folders keep a JavaScript `index.js`, because `tasks/generate_entry_point_types.mjs` reads it. Their other files are TypeScript. JavaScript callers require TypeScript defaults with `.default`.
+
+## Invariants
+
+- One `<canvas class="canvas-layer">` per figure, in `_glcontainer`. Plot code asks for a repaint. It never paints a trace by itself.
+- Paint order per subplot: zorder, then heatmaps under scatter traces, then trace index. Shapes below, traces, shapes above, annotations.
+- A heatmap texture with user rows keeps logical row `i` at texture row `(start + i) % capacity`. `trace.z[i]` is logical row `i`. The `values` array, the mip levels, `rowMin` and `rowMax` use the same rows.
+- `cd0._canvasZStale` marks a heatmap `cd0.z` that appends left out of date. Hover uses `makeZView`. Cell labels call `refreshCalcdata`.
+- `cd0._canvasLines` marks lazy scatter calcdata. `materialize` replaces it in `gd.calcdata` for hover and selection.
+- The fast paths call `repaintOrDefer`, not `repaint`, so that `batchCanvas` can merge repaints.
+- A fast path that cannot apply an update hands the whole update to `Plotly.update` or `Plotly.extendTraces`. It never applies part of it.
+- A color range change must redraw the colorbar. A bug once dropped this when every trace in the update took the heatmap z path.
+
+## How to test
+
+- Unit tests: `test/jasmine/tests/scattercanvas_test.js` and `heatmapcanvas_test.js`. Also run the `heatmap` suite after a change to `src/traces/heatmap/plot.js`.
+- The karma config has no headless Chrome. Point `CHROME_BIN` at a wrapper that adds `--headless=new --no-sandbox` and drops empty arguments, then run `npm run test-jasmine -- <suite> --nowatch`.
+- Under headless Chrome, about 74 `shapes` tests and about 11 `annotations` tests fail on drag-cover timeouts. The upstream code fails the same tests, so compare failing test names with an upstream checkout before you blame a change.
+- `npm run schema` builds `build/plotly.js`, which browser checks can load. Never edit `dist/`, and do not run `npm run bundle`.
+- `Plotly.Fx.hover` runs at most once per 50 ms. A hover benchmark must wait between calls, or most calls do nothing.
+- Compare canvas output with the SVG trace pixel by pixel, and compare a plot after fast-path updates with a fresh plot of the same final data.
+- Measure frame times from the call to a forced layout read, such as `gd.getBoundingClientRect()`, over many frames. Report medians.

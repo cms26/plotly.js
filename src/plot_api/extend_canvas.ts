@@ -237,6 +237,6 @@ export default function extendCanvas(
     if (scatterIndices.length) return updateCanvas(gd, scatterUpdate, {}, scatterIndices);
 
     updateRanges(gd);
-    canvasLayer.repaint(gd);
+    canvasLayer.repaintOrDefer(gd);
     return Promise.resolve(gd);
 }

@@ -308,6 +308,14 @@ export function extendCanvas(
 ): Promise<PlotlyHTMLElement>;
 
 /**
+ * Run several `updateCanvas` and `extendCanvas` calls and paint the canvas
+ * once at the end, instead of once per call.
+ *
+ * @param fn - The updates; it can return a promise
+ */
+export function batchCanvas(root: Root, fn: (gd: PlotlyHTMLElement) => unknown): Promise<PlotlyHTMLElement>;
+
+/**
  * Add one or more traces to an existing plot.
  *
  * @param traces - Trace(s) to add

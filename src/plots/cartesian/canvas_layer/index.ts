@@ -94,6 +94,20 @@ export function repaint(gd: GraphDiv): void {
 }
 
 /**
+ * Repaint now, or once at the end of the open `Plotly.batchCanvas` call.
+ * The fast paths call this, so a batch of updates paints one frame.
+ *
+ * @param gd - the graph div
+ */
+export function repaintOrDefer(gd: GraphDiv): void {
+    if (gd._canvasBatch) {
+        gd._canvasBatchDirty = true;
+        return;
+    }
+    repaint(gd);
+}
+
+/**
  * Ask for a repaint at the end of the current task. Several requests in
  * one task give one repaint, so a figure redraw paints the canvas once.
  *

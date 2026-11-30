@@ -58,7 +58,26 @@ export interface HeatmapTexture {
     rowMax: number[];
     /** A scratch canvas for heatmaps with non-uniform cells along both axes. */
     scratch?: Canvas2D;
+    /**
+     * Column mip levels for textures wider than the screen. Level k holds
+     * 2^(k+1) columns per texel, each the max of the two below it, so
+     * peaks survive. Rows match the texture rows.
+     */
+    mips?: MipLevel[];
 }
+
+/** One column mip level of a heatmap texture. */
+interface MipLevel {
+    /** The texture columns per texel. */
+    factor: number;
+    width: number;
+    canvas: Canvas2D;
+    ctx: CanvasRenderingContext2D;
+    values: Float32Array;
+}
+
+/** The narrowest mip level. Below it, a screen has more pixels than columns anyway. */
+const MIP_LAST_WIDTH = 16;
 
 function pack(r: number, g: number, b: number, a: number): number {
     return LITTLE_ENDIAN ? ((a << 24) | (b << 16) | (g << 8) | r) >>> 0 : ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
@@ -164,6 +183,7 @@ function writeRows(state: HeatmapTexture, source: any[], from: number, count: nu
         }
 
         state.ctx.putImageData(image, 0, texRow);
+        updateMipRows(state, texRow, chunk);
         done += chunk;
     }
 }
@@ -186,6 +206,91 @@ function makeCanvas(width: number, height: number): Canvas2D {
     canvas.width = Math.max(1, width);
     canvas.height = Math.max(1, height);
     return canvas;
+}
+
+function maxOf(a: number, b: number): number {
+    if (a !== a) return b;
+    if (b !== b) return a;
+    return a > b ? a : b;
+}
+
+/** Fill mip rows [row0, row0 + count) of `level` from the level below. */
+function reduceRows(
+    state: HeatmapTexture,
+    srcValues: Float32Array,
+    srcWidth: number,
+    level: MipLevel,
+    row0: number,
+    count: number
+): void {
+    const w = level.width;
+    const out = level.values;
+    for (let r = row0; r < row0 + count; r++) {
+        const src = r * srcWidth;
+        const dst = r * w;
+        for (let j = 0; j < w; j++) {
+            const a = srcValues[src + 2 * j];
+            const b = 2 * j + 1 < srcWidth ? srcValues[src + 2 * j + 1] : NaN;
+            out[dst + j] = maxOf(a, b);
+        }
+    }
+    const image = level.ctx.createImageData(w, count);
+    colorValues(
+        out.subarray(row0 * w, (row0 + count) * w),
+        new Uint32Array(image.data.buffer),
+        state.lut,
+        state.zmin,
+        state.zmax
+    );
+    level.ctx.putImageData(image, 0, row0);
+}
+
+/**
+ * Build the column mip levels of a texture, down to MIP_LAST_WIDTH.
+ */
+function buildMips(state: HeatmapTexture): void {
+    state.mips = [];
+    let srcValues = state.values;
+    let srcWidth = state.width;
+    let factor = 1;
+    while (srcWidth > MIP_LAST_WIDTH) {
+        const width = Math.ceil(srcWidth / 2);
+        factor *= 2;
+        const canvas = makeCanvas(width, state.capacity);
+        const level: MipLevel = {
+            factor,
+            width,
+            canvas,
+            ctx: canvas.getContext('2d') as CanvasRenderingContext2D,
+            values: new Float32Array(width * state.capacity)
+        };
+        reduceRows(state, srcValues, srcWidth, level, 0, state.capacity);
+        state.mips.push(level);
+        srcValues = level.values;
+        srcWidth = width;
+    }
+}
+
+/** Bring the mip rows of texture rows [texRow, texRow + count) up to date. */
+function updateMipRows(state: HeatmapTexture, texRow: number, count: number): void {
+    if (!state.mips) return;
+    let srcValues = state.values;
+    let srcWidth = state.width;
+    for (const level of state.mips) {
+        reduceRows(state, srcValues, srcWidth, level, texRow, count);
+        srcValues = level.values;
+        srcWidth = level.width;
+    }
+}
+
+/** Recolor every mip level, after a color change. */
+function recolorMips(state: HeatmapTexture): void {
+    if (!state.mips) return;
+    for (const level of state.mips) {
+        const image = level.ctx.createImageData(level.width, state.capacity);
+        colorValues(level.values, new Uint32Array(image.data.buffer), state.lut, state.zmin, state.zmax);
+        level.ctx.putImageData(image, 0, 0);
+    }
 }
 
 /**
@@ -227,7 +332,8 @@ export function rebuildTexture(trace: any, cd0: any, xa: any, ya: any, capacity?
         values: prev && prev.values.length === cap * width ? prev.values : new Float32Array(cap * Math.max(1, width)),
         rowMin: [],
         rowMax: [],
-        scratch: prev && prev.scratch
+        scratch: prev && prev.scratch,
+        mips: undefined
     };
 
     state.values.fill(NaN);
@@ -272,6 +378,7 @@ export function recolorTexture(trace: any, state: HeatmapTexture): void {
     const pixels = new Uint32Array(image.data.buffer);
     colorValues(state.values, pixels, state.lut, state.zmin, state.zmax);
     state.ctx.putImageData(image, 0, 0);
+    recolorMips(state);
 }
 
 /**
@@ -510,10 +617,46 @@ export function drawHeatmap(ctx: CanvasRenderingContext2D, gd: GraphDiv, plotinf
         const cw = (colPx[colCount] - colPx[0]) / colCount;
         const [i0, i1] = visibleRange(rowPx, rowLo, rowHi);
         const [j0, j1] = visibleRange(colPx, colLo, colHi);
+        // with more columns than device pixels, plain scaling skips columns and
+        // can drop a one-column peak. Draw from the finest mip level whose
+        // texels are at least one device pixel wide instead.
+        const ratio = (ctx.canvas as any)._plotlyPixelRatio || 1;
+        // columns per device pixel; at most 1 means no column gets skipped
+        const colsPerPixel = 1 / (Math.abs(cw) * ratio);
+        let level: MipLevel | null = null;
+        if (colsPerPixel > 1) {
+            if (!state.mips) buildMips(state);
+            const mips = state.mips!;
+            for (let m = 0; m < mips.length; m++) {
+                level = mips[m];
+                if (level.factor >= colsPerPixel) break;
+            }
+        }
+
         ctx.save();
-        place(cw, rh, colPx[0], rowPx[0]);
-        for (const seg of segments(state, i0, Math.min(i1, rowCount))) {
-            ctx.drawImage(tex, j0, seg.tex, j1 - j0, seg.len, j0, seg.logical, j1 - j0, seg.len);
+        if (level) {
+            // the last mip texel can reach past the last column: clip it
+            ctx.beginPath();
+            const c0 = Math.min(colPx[0], colPx[colCount]);
+            const r0 = Math.min(rowPx[0], rowPx[rowCount]);
+            const cs = Math.abs(colPx[colCount] - colPx[0]);
+            const rs = Math.abs(rowPx[rowCount] - rowPx[0]);
+            if (state.transposed) ctx.rect(r0, c0, rs, cs);
+            else ctx.rect(c0, r0, cs, rs);
+            ctx.clip();
+
+            const f = level.factor;
+            const k0 = Math.floor(j0 / f);
+            const k1 = Math.min(level.width, Math.ceil(j1 / f));
+            place(cw * f, rh, colPx[0], rowPx[0]);
+            for (const seg of segments(state, i0, Math.min(i1, rowCount))) {
+                ctx.drawImage(level.canvas, k0, seg.tex, k1 - k0, seg.len, k0, seg.logical, k1 - k0, seg.len);
+            }
+        } else {
+            place(cw, rh, colPx[0], rowPx[0]);
+            for (const seg of segments(state, i0, Math.min(i1, rowCount))) {
+                ctx.drawImage(tex, j0, seg.tex, j1 - j0, seg.len, j0, seg.logical, j1 - j0, seg.len);
+            }
         }
         ctx.restore();
     } else if (colUniform) {
