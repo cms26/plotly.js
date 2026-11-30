@@ -1,1 +1,2 @@
 - Add `scattercanvas` trace type that paints on a 2D canvas, and `Plotly.updateCanvas` to update its data, shapes and annotations without the full redraw [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
+- Add `heatmapcanvas` trace type that paints heatmaps on the 2D canvas, and `Plotly.extendCanvas` to append rows to canvas heatmaps and points to canvas scatter traces without the full redraw [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]

@@ -1,0 +1,117 @@
+# Converting `heatmapgl` and `heatmap` plots to `heatmapcanvas`
+
+This guide is for an agent that converts an app's heatmaps, spectrograms or waterfalls to `heatmapcanvas`. Read it before you edit the app code. For line plots, read [scattercanvas.md](scattercanvas.md).
+
+## What `heatmapcanvas` is
+
+`heatmapcanvas` is a cartesian trace type with the attributes of `heatmap`. It paints on the same 2D canvas as `scattercanvas`, not into an SVG `<image>`.
+
+plotly.js v3 removed `heatmapgl`. `heatmapcanvas` replaces it for plots that update often.
+
+- **Color once.** Plotly colors each `z` cell once, through a 2048-color lookup table, into a texture with one texel per cell. Zoom and pan redraw the texture. They do not color the cells again.
+- **Append rows only.** `Plotly.extendCanvas` writes the new `z` rows into a ring buffer. A waterfall frame colors one row, not the whole matrix.
+- **No SVG pipeline per frame.** The fast paths skip `Plotly.react`. They update only the changed trace, autorange, and repaint the canvas.
+
+| Code | Role |
+|---|---|
+| `src/traces/heatmapcanvas/` | the trace module: `index.js` registers it, the `.ts` files hold attributes, plot and hover |
+| `src/plots/cartesian/canvas_layer/draw_heatmap.ts` | the texture, the lookup table, the ring buffer and the painting |
+| `src/plot_api/extend_canvas.ts` | `Plotly.extendCanvas` |
+| `src/plot_api/update_canvas.ts` | `Plotly.updateCanvas` |
+| `test/jasmine/tests/heatmapcanvas_test.js` | the jasmine suite: `npm run test-jasmine -- heatmapcanvas --nowatch` |
+
+## Step 1: change the trace type
+
+Replace `type: 'heatmap'` or `type: 'heatmapgl'` with `type: 'heatmapcanvas'`. Change nothing else in the trace.
+
+`heatmapcanvas` accepts every `heatmap` attribute. A jasmine test checks this against the plot schema. The `heatmapgl` attributes are a subset of the `heatmap` attributes, so old `heatmapgl` figures convert too.
+
+If the app loads a partial bundle, register the trace: `Plotly.register(require('plotly.js/lib/heatmapcanvas'))`. Only `lib/index.js`, the full bundle, registers it now.
+
+## Step 2: replace the per-frame update
+
+### Waterfall or spectrogram: one new row per frame
+
+Before:
+
+```js
+function onSpectrum(spectrum, time) {
+    Plotly.extendTraces(gd, { z: [[spectrum]], y: [[time]] }, [0], MAX_ROWS);
+}
+```
+
+After:
+
+```js
+function onSpectrum(spectrum, time) {
+    Plotly.extendCanvas(gd, { z: [[spectrum]], y: [[time]] }, [0], MAX_ROWS);
+}
+```
+
+The arguments follow `Plotly.extendTraces(gd, update, indices, maxPoints)`:
+
+- `update.z` holds a list of new rows per trace: `{z: [[row1, row2]]}` for one trace.
+- Append the row coordinate with the rows when the trace has one. That is `y` normally and `x` with `transpose: true`. With `y0` and `dy` instead of an array, send `z` only.
+- `maxPoints` keeps the last rows. It must be a positive number, or one positive number per trace.
+- Rows can be plain arrays or typed arrays, such as `Float32Array`.
+- `text`, `hovertext` and `customdata` can grow with the rows, if the trace already has them as 2D arrays.
+
+To put time on the x axis, keep one spectrum per `z` row and set `transpose: true`. Then send `x` with the rows.
+
+`extendCanvas` also appends points to `scattercanvas` traces. That replaces `Plotly.extendTraces` for streaming lines.
+
+### Whole matrix per frame
+
+Use `Plotly.updateCanvas(gd, {z: [newZ]}, {}, [0])`. It recalculates that trace only and colors the whole texture. That takes milliseconds for a 1000 × 1000 matrix. Use `extendCanvas` when the data arrives as rows.
+
+### What takes the fast path
+
+| Update | Fast path |
+|---|---|
+| `extendCanvas` with `z` rows, plus the row coordinate and 2D `text`, `hovertext` or `customdata` | yes |
+| `extendCanvas` that changes the column coordinate (`x`, or `y` with `transpose`) | no |
+| `extendCanvas` without the row coordinate on a trace that has a row coordinate array | no |
+| a trace with `connectgaps: true`, `xperiod` or `yperiod`, or 1D `z` with `x`, `y`, `z` columns | no |
+| a trace on a shared `coloraxis` | no |
+| `maxPoints` that is not positive | no |
+| `updateCanvas` with `x`, `y`, `z` or other data arrays | yes |
+
+If any part of an update cannot take the fast path, the call hands the whole update to `Plotly.extendTraces` or `Plotly.update`. The result is still correct, only slower.
+
+## Step 3: choose the color range
+
+- **Fixed `zmin` and `zmax`.** This is the fastest choice. New rows are colored, and nothing else changes.
+- **`zauto`.** Plotly keeps the z range of each row, so the range is cheap to update. When a row changes the range, plotly colors the whole texture again and redraws the colorbar. With noisy data that can happen often. Prefer fixed ranges for live data.
+
+## Axis ranges
+
+- An axis with a fixed range keeps it, and no axis redraws.
+- An autoranged time axis follows the newest rows. Its ticks redraw every frame, which costs about 1 ms.
+- When the user zooms or pans, the axes stop autoranging, so the user's view stays. A double-click turns autorange back on.
+
+## Known differences from SVG `heatmap`
+
+- `zsmooth: 'best'` uses the browser's bilinear smoothing, as `'fast'` does. SVG `heatmap` computes `'best'` per pixel. The two look almost the same, except at the outer cells.
+- Cell labels (`texttemplate`) support `<br>`, `<b>` and `<i>`. Other tags drop and keep their text.
+- `heatmapcanvas` paints above the axis lines, as the `scattergl` canvas does.
+- The fast paths emit no `plotly_afterplot`, `plotly_restyle` or `plotly_update` events.
+- Range-slider previews do not show canvas traces.
+
+## Verify the conversion
+
+1. Render the old `heatmap` and the new `heatmapcanvas` side by side. They must match pixel for pixel, apart from the text antialiasing of cell labels.
+2. After many `extendCanvas` calls, plot the final data in a fresh figure and compare. The two must match.
+3. Check that the figure has a canvas and no SVG heatmap image:
+   ```js
+   gd.querySelectorAll('canvas.canvas-layer').length === 1;
+   gd.querySelectorAll('.heatmaplayer image').length === 0;
+   ```
+4. Hover a cell, zoom, pan, double-click, and export with `Plotly.toImage`.
+5. Time the frame loop before and after the change. As a reference, a 1024 × 1500 waterfall with one new row per frame took about 420 ms per frame with `heatmap` and `Plotly.extendTraces`, and about 2 ms with `heatmapcanvas` and `Plotly.extendCanvas`, in headless Chrome.
+
+## Rules for the agent
+
+- Change the trace type and the update calls only. Do not restyle the figure in the same change, so that the visual comparison stays valid.
+- Do not keep `Plotly.react` or `Plotly.extendTraces` in the frame loop, because they remove most of the gain.
+- Report which calls fall back to the full pipeline, and why.
+- Report every item from "Known differences from SVG `heatmap`" that affects the app.

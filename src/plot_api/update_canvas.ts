@@ -6,11 +6,17 @@ import subroutines from './subroutines';
 import helpers from './helpers';
 import * as canvasLayer from '../plots/cartesian/canvas_layer';
 import handleXYDefaults from '../traces/scatter/xy_defaults';
+import handleXYZDefaults from '../traces/heatmap/xyz_defaults';
+import Colorscale from '../components/colorscale';
 import { BADNUM } from '../constants/numerical';
 import type { GraphDiv } from '../types/core/graph-div.internal';
 import type { CalcData } from '../types/core/data.internal';
 
 const Axes: any = AxesModule;
+const colorscale: any = Colorscale;
+
+/** The keys that set the geometry of a trace. They may switch between forms. */
+const GEOMETRY_KEYS: Record<string, true> = { x: true, y: true, z: true };
 
 type LayoutArrayKey = 'shapes' | 'annotations';
 
@@ -21,6 +27,29 @@ interface TracePlan {
 }
 
 const LAYOUT_ARRAYS: LayoutArrayKey[] = ['shapes', 'annotations'];
+
+/**
+ * Tell if a full trace is a canvas trace that the fast paths can update.
+ *
+ * @param gd - the graph div
+ * @param index - the trace index
+ * @returns the full trace, or null if the fast paths cannot update it
+ */
+export function getCanvasTrace(gd: GraphDiv, index: number): any {
+    const fullTrace: any = (gd._fullData || [])[index];
+    if (!fullTrace || fullTrace.index !== index || fullTrace.visible !== true) return null;
+    if (fullTrace._input !== (gd.data || [])[index]) return null;
+    const categories = fullTrace._module && fullTrace._module.categories;
+    if (!categories || categories.indexOf('canvas') === -1) return null;
+    // a shared color axis needs the color range of every trace on it
+    if (fullTrace.coloraxis) return null;
+    return fullTrace;
+}
+
+/** Tell if a full trace is a canvas heatmap. */
+export function isHeatmapTrace(fullTrace: any): boolean {
+    return fullTrace._module.categories.indexOf('2dMap') !== -1;
+}
 
 function isDataAttr(fullTrace: any, key: string): boolean {
     const valObject = PlotSchema.getTraceValObject(fullTrace, key.split('.'));
@@ -38,14 +67,11 @@ function planTraceUpdate(gd: GraphDiv, traceUpdate: Record<string, any>, traces:
     const keys = Object.keys(traceUpdate);
     if (!keys.length) return [];
 
-    const fullData: any[] = gd._fullData || [];
-    const data: any[] = gd.data || [];
     const plan: TracePlan[] = [];
     for (let n = 0; n < traces.length; n++) {
         const index = traces[n];
-        const fullTrace = fullData[index];
-        if (!fullTrace || fullTrace.index !== index || fullTrace.visible !== true) return null;
-        if (fullTrace.type !== 'scattercanvas' || fullTrace._input !== data[index]) return null;
+        const fullTrace = getCanvasTrace(gd, index);
+        if (!fullTrace) return null;
 
         const changes: TracePlan['changes'] = [];
         for (let k = 0; k < keys.length; k++) {
@@ -60,7 +86,7 @@ function planTraceUpdate(gd: GraphDiv, traceUpdate: Record<string, any>, traces:
             // a scalar <-> array switch changes the defaults (colorscales,
             // sizes), so only the full pipeline gets it right
             const previous = Lib.nestedProperty(fullTrace, key).get();
-            if (key !== 'x' && key !== 'y' && !Lib.isArrayOrTypedArray(previous)) return null;
+            if (!GEOMETRY_KEYS[key] && !Lib.isArrayOrTypedArray(previous)) return null;
 
             changes.push({ key, value });
         }
@@ -104,13 +130,16 @@ function applyTraceUpdate(gd: GraphDiv, plan: TracePlan[]): boolean {
             const { key, value } = changes[k];
             Lib.nestedProperty(traceIn, key).set(value);
             Lib.nestedProperty(fullTrace, key).set(value);
-            if (key === 'x' || key === 'y') touchesXY = true;
+            if (GEOMETRY_KEYS[key]) touchesXY = true;
         }
 
         if (touchesXY) {
             const attributes = fullTrace._module.attributes;
             const coerce = (attr: string, dflt?: unknown) => Lib.coerce(traceIn, fullTrace, attributes, attr, dflt);
-            if (!handleXYDefaults(traceIn, fullTrace, fullLayout, coerce)) return false;
+            const valid = isHeatmapTrace(fullTrace)
+                ? handleXYZDefaults(traceIn, fullTrace, coerce, fullLayout)
+                : handleXYDefaults(traceIn, fullTrace, fullLayout, coerce);
+            if (!valid) return false;
         }
     }
     return true;
@@ -132,13 +161,27 @@ function applyLayoutUpdate(gd: GraphDiv, layoutKeys: LayoutArrayKey[], layoutUpd
     }
 }
 
-function recalcTraces(gd: GraphDiv, plan: TracePlan[]): void {
+/** The color range of a trace, to tell when its colorbar must redraw. */
+export function colorRange(fullTrace: any): string {
+    if (!isHeatmapTrace(fullTrace)) return '';
+    const opts = colorscale.extractOpts(fullTrace);
+    return opts.min + '|' + opts.max;
+}
+
+/**
+ * Recalculate the traces of the plan.
+ *
+ * @returns true if a color range changed, so the colorbars must redraw
+ */
+function recalcTraces(gd: GraphDiv, plan: TracePlan[]): boolean {
     const calcdata: CalcData[][] = gd.calcdata || [];
     const fullData: any[] = gd._fullData || [];
     const updated: CalcData[][] = [];
+    let colorsChanged = false;
     for (let n = 0; n < plan.length; n++) {
         const index = plan[n].index;
         const trace = fullData[index];
+        const rangeBefore = colorRange(trace);
 
         trace._extremes = {};
         let cd: CalcData[] = trace._module.calc(gd, trace);
@@ -147,20 +190,22 @@ function recalcTraces(gd: GraphDiv, plan: TracePlan[]): void {
         cd[0].trace = trace;
         calcdata[index] = cd;
         updated.push(cd);
+        if (colorRange(trace) !== rangeBefore) colorsChanged = true;
     }
 
-    if (!updated.length) return;
+    if (!updated.length) return false;
 
     // error bars add to trace._extremes, so give them the updated traces only
     Registry.getComponentMethod('errorbars', 'calc')({ calcdata: updated, _fullLayout: gd._fullLayout });
     Registry.getComponentMethod('fx', 'calc')(gd);
+    return colorsChanged;
 }
 
 /**
  * Autorange the axes again and redraw the axes whose range changed.
  * Axes with a fixed range keep it, so a zoomed plot stays zoomed.
  */
-function updateRanges(gd: GraphDiv): void {
+export function updateRanges(gd: GraphDiv): void {
     const axList: any[] = Axes.list(gd, '', true);
     const before: number[][] = new Array(axList.length);
     for (let i = 0; i < axList.length; i++) before[i] = axList[i].range.slice();
@@ -180,7 +225,7 @@ function updateRanges(gd: GraphDiv): void {
 }
 
 /**
- * Update the data of scattercanvas traces, and the layout shapes and
+ * Update the data of canvas traces, and the layout shapes and
  * annotations, then repaint the canvas. This skips the general plotly
  * pipeline: no defaults for the whole figure, no calc of other traces,
  * no SVG redraw. Axes redraw only when autorange changes their range.
@@ -226,7 +271,8 @@ export default function updateCanvas(
     if (!applyTraceUpdate(gd, plan)) return fallback();
     applyLayoutUpdate(gd, layoutKeys, layoutObj);
 
-    recalcTraces(gd, plan);
+    const colorsChanged = recalcTraces(gd, plan);
+    if (colorsChanged) Registry.getComponentMethod('colorbar', 'draw')(gd);
     if (layoutKeys.indexOf('shapes') !== -1) Registry.getComponentMethod('shapes', 'calcAutorange')(gd);
 
     // annotations measure themselves when they draw, and autorange needs that

@@ -292,6 +292,22 @@ export function updateCanvas(
 ): Promise<PlotlyHTMLElement>;
 
 /**
+ * Append data to `scattercanvas` and `heatmapcanvas` traces, then repaint
+ * the canvas layer. A heatmap colors the new `z` rows only. If the update
+ * holds anything else, the call hands it to `extendTraces` instead.
+ *
+ * @param update - Arrays to append per attribute, one per trace
+ * @param indices - Trace index/indices `update` applies to
+ * @param maxPoints - Keep at most this many points or rows per trace
+ */
+export function extendCanvas(
+    root: Root,
+    update: Data | Data[],
+    indices: number | number[],
+    maxPoints?: number | number[]
+): Promise<PlotlyHTMLElement>;
+
+/**
  * Add one or more traces to an existing plot.
  *
  * @param traces - Trace(s) to add

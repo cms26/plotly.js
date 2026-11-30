@@ -76,6 +76,16 @@ The arguments follow `Plotly.update(gd, traceUpdate, layoutUpdate, traces)`:
 
 `updateCanvas` keeps `gd.data` and `gd.layout` up to date. So a later `Plotly.react` or `Plotly.relayout` call starts from the current state.
 
+### Streaming points
+
+To append points instead of replacing the arrays, replace `Plotly.extendTraces` with `Plotly.extendCanvas`. It takes the same arguments:
+
+```js
+Plotly.extendCanvas(gd, { x: [[t]], y: [[value]] }, [0], MAX_POINTS);
+```
+
+It appends to the data arrays, keeps the last `MAX_POINTS`, and takes the `updateCanvas` fast path. For heatmaps and waterfalls, read [heatmapcanvas.md](heatmapcanvas.md).
+
 ### What takes the fast path
 
 | Update | Fast path |

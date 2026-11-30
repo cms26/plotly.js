@@ -375,152 +375,11 @@ module.exports = function (gd, plotinfo, cdheatmaps, heatmapLayer) {
 
         removeLabels(plotGroup);
 
-        var texttemplate = trace.texttemplate;
-        if (texttemplate) {
-            // dummy axis for formatting the z value
-            var cOpts = extractOpts(trace);
-            var dummyAx = {
-                type: 'linear',
-                range: [cOpts.min, cOpts.max],
-                _separators: xa._separators,
-                _numFormat: xa._numFormat
-            };
-
-            var aHistogram2dContour = trace.type === 'histogram2dcontour';
-            var aContour = trace.type === 'contour';
-            var iStart = aContour ? 1 : 0;
-            var iStop = aContour ? m - 1 : m;
-            var jStart = aContour ? 1 : 0;
-            var jStop = aContour ? n - 1 : n;
-
-            var textData = [];
-            for (i = iStart; i < iStop; i++) {
-                var yVal;
-                if (aContour) {
-                    yVal = cd0.y[i];
-                } else if (aHistogram2dContour) {
-                    if (i === 0 || i === m - 1) continue;
-                    yVal = cd0.y[i];
-                } else if (cd0.yCenter) {
-                    yVal = cd0.yCenter[i];
-                } else {
-                    if (i + 1 === m && cd0.y[i + 1] === undefined) continue;
-                    yVal = (cd0.y[i] + cd0.y[i + 1]) / 2;
-                }
-
-                var _y = Math.round(ya.c2p(yVal));
-                if (0 > _y || _y > ya._length) continue;
-
-                for (j = jStart; j < jStop; j++) {
-                    var xVal;
-                    if (aContour) {
-                        xVal = cd0.x[j];
-                    } else if (aHistogram2dContour) {
-                        if (j === 0 || j === n - 1) continue;
-                        xVal = cd0.x[j];
-                    } else if (cd0.xCenter) {
-                        xVal = cd0.xCenter[j];
-                    } else {
-                        if (j + 1 === n && cd0.x[j + 1] === undefined) continue;
-                        xVal = (cd0.x[j] + cd0.x[j + 1]) / 2;
-                    }
-
-                    var _x = Math.round(xa.c2p(xVal));
-                    if (0 > _x || _x > xa._length) continue;
-
-                    var obj = formatLabels(
-                        {
-                            x: xVal,
-                            y: yVal
-                        },
-                        trace,
-                        gd._fullLayout
-                    );
-
-                    obj.x = xVal;
-                    obj.y = yVal;
-
-                    var zVal = cd0.z[i][j];
-                    if (zVal === undefined) {
-                        obj.z = '';
-                        obj.zLabel = '';
-                    } else {
-                        obj.z = zVal;
-                        obj.zLabel = Axes.tickText(dummyAx, zVal, 'hover').text;
-                    }
-
-                    var theText = cd0.text && cd0.text[i] && cd0.text[i][j];
-                    if (theText === undefined || theText === false) theText = '';
-                    obj.text = theText;
-
-                    var _t = Lib.texttemplateString({
-                        data: [obj, trace._meta],
-                        fallback: trace.texttemplatefallback,
-                        labels: obj,
-                        locale: gd._fullLayout._d3locale,
-                        template: texttemplate
-                    });
-                    if (!_t) continue;
-
-                    var lines = _t.split('<br>');
-                    var nL = lines.length;
-                    var nC = 0;
-                    for (k = 0; k < nL; k++) {
-                        nC = Math.max(nC, lines[k].length);
-                    }
-
-                    textData.push({
-                        l: nL, // number of lines
-                        c: nC, // maximum number of chars in a line
-                        t: _t, // text
-                        x: _x,
-                        y: _y,
-                        z: zVal
-                    });
-                }
-            }
-
+        var labelData = computeLabels(gd, trace, cd0, xa, ya);
+        if (labelData) {
+            var textData = labelData.textData;
             var font = trace.textfont;
-            var fontSize = font.size;
-            var globalFontSize = gd._fullLayout.font.size;
-
-            if (!fontSize || fontSize === 'auto') {
-                var minW = Infinity;
-                var minH = Infinity;
-                var maxL = 0;
-                var maxC = 0;
-
-                for (k = 0; k < textData.length; k++) {
-                    var d = textData[k];
-                    maxL = Math.max(maxL, d.l);
-                    maxC = Math.max(maxC, d.c);
-
-                    if (k < textData.length - 1) {
-                        var nextD = textData[k + 1];
-                        var dx = Math.abs(nextD.x - d.x);
-                        var dy = Math.abs(nextD.y - d.y);
-
-                        if (dx) minW = Math.min(minW, dx);
-                        if (dy) minH = Math.min(minH, dy);
-                    }
-                }
-
-                if (!isFinite(minW) || !isFinite(minH)) {
-                    fontSize = globalFontSize;
-                } else {
-                    minW -= xGap;
-                    minH -= yGap;
-
-                    minW /= maxC;
-                    minH /= maxL;
-
-                    minW /= LINE_SPACING / 2;
-                    minH /= LINE_SPACING;
-
-                    fontSize = Math.min(Math.floor(minW), Math.floor(minH), globalFontSize);
-                }
-            }
-            if (fontSize <= 0 || !isFinite(fontSize)) return;
+            var fontSize = labelData.fontSize;
 
             var xFn = function (d) {
                 return d.x;
@@ -627,3 +486,175 @@ function putColor(pixels, pxIndex, c) {
     pixels[pxIndex + 2] = c[2];
     pixels[pxIndex + 3] = Math.round(c[3] * 255);
 }
+
+/**
+ * Compute the cell labels of a heatmap from its texttemplate.
+ *
+ * @param gd - the graph div
+ * @param trace - the full trace
+ * @param cd0 - the first calcdata item of the trace
+ * @param xa - the x axis
+ * @param ya - the y axis
+ * @returns {textData, fontSize}, where textData holds one item per label
+ *   with its text, line and character counts, z value and subplot pixel
+ *   position, or null if the trace has no labels to draw
+ */
+function computeLabels(gd, trace, cd0, xa, ya) {
+    var texttemplate = trace.texttemplate;
+    if (!texttemplate) return null;
+
+    var xGap = trace.xgap || 0;
+    var yGap = trace.ygap || 0;
+    var m = cd0.z.length;
+    var n = Lib.maxRowLength(cd0.z);
+    var i, j, k;
+
+    // dummy axis for formatting the z value
+    var cOpts = extractOpts(trace);
+    var dummyAx = {
+        type: 'linear',
+        range: [cOpts.min, cOpts.max],
+        _separators: xa._separators,
+        _numFormat: xa._numFormat
+    };
+
+    var aHistogram2dContour = trace.type === 'histogram2dcontour';
+    var aContour = trace.type === 'contour';
+    var iStart = aContour ? 1 : 0;
+    var iStop = aContour ? m - 1 : m;
+    var jStart = aContour ? 1 : 0;
+    var jStop = aContour ? n - 1 : n;
+
+    var textData = [];
+    for (i = iStart; i < iStop; i++) {
+        var yVal;
+        if (aContour) {
+            yVal = cd0.y[i];
+        } else if (aHistogram2dContour) {
+            if (i === 0 || i === m - 1) continue;
+            yVal = cd0.y[i];
+        } else if (cd0.yCenter) {
+            yVal = cd0.yCenter[i];
+        } else {
+            if (i + 1 === m && cd0.y[i + 1] === undefined) continue;
+            yVal = (cd0.y[i] + cd0.y[i + 1]) / 2;
+        }
+
+        var _y = Math.round(ya.c2p(yVal));
+        if (0 > _y || _y > ya._length) continue;
+
+        for (j = jStart; j < jStop; j++) {
+            var xVal;
+            if (aContour) {
+                xVal = cd0.x[j];
+            } else if (aHistogram2dContour) {
+                if (j === 0 || j === n - 1) continue;
+                xVal = cd0.x[j];
+            } else if (cd0.xCenter) {
+                xVal = cd0.xCenter[j];
+            } else {
+                if (j + 1 === n && cd0.x[j + 1] === undefined) continue;
+                xVal = (cd0.x[j] + cd0.x[j + 1]) / 2;
+            }
+
+            var _x = Math.round(xa.c2p(xVal));
+            if (0 > _x || _x > xa._length) continue;
+
+            var obj = formatLabels(
+                {
+                    x: xVal,
+                    y: yVal
+                },
+                trace,
+                gd._fullLayout
+            );
+
+            obj.x = xVal;
+            obj.y = yVal;
+
+            var zVal = cd0.z[i][j];
+            if (zVal === undefined) {
+                obj.z = '';
+                obj.zLabel = '';
+            } else {
+                obj.z = zVal;
+                obj.zLabel = Axes.tickText(dummyAx, zVal, 'hover').text;
+            }
+
+            var theText = cd0.text && cd0.text[i] && cd0.text[i][j];
+            if (theText === undefined || theText === false) theText = '';
+            obj.text = theText;
+
+            var _t = Lib.texttemplateString({
+                data: [obj, trace._meta],
+                fallback: trace.texttemplatefallback,
+                labels: obj,
+                locale: gd._fullLayout._d3locale,
+                template: texttemplate
+            });
+            if (!_t) continue;
+
+            var lines = _t.split('<br>');
+            var nL = lines.length;
+            var nC = 0;
+            for (k = 0; k < nL; k++) {
+                nC = Math.max(nC, lines[k].length);
+            }
+
+            textData.push({
+                l: nL, // number of lines
+                c: nC, // maximum number of chars in a line
+                t: _t, // text
+                x: _x,
+                y: _y,
+                z: zVal
+            });
+        }
+    }
+
+    var font = trace.textfont;
+    var fontSize = font.size;
+    var globalFontSize = gd._fullLayout.font.size;
+
+    if (!fontSize || fontSize === 'auto') {
+        var minW = Infinity;
+        var minH = Infinity;
+        var maxL = 0;
+        var maxC = 0;
+
+        for (k = 0; k < textData.length; k++) {
+            var d = textData[k];
+            maxL = Math.max(maxL, d.l);
+            maxC = Math.max(maxC, d.c);
+
+            if (k < textData.length - 1) {
+                var nextD = textData[k + 1];
+                var dx = Math.abs(nextD.x - d.x);
+                var dy = Math.abs(nextD.y - d.y);
+
+                if (dx) minW = Math.min(minW, dx);
+                if (dy) minH = Math.min(minH, dy);
+            }
+        }
+
+        if (!isFinite(minW) || !isFinite(minH)) {
+            fontSize = globalFontSize;
+        } else {
+            minW -= xGap;
+            minH -= yGap;
+
+            minW /= maxC;
+            minH /= maxL;
+
+            minW /= LINE_SPACING / 2;
+            minH /= LINE_SPACING;
+
+            fontSize = Math.min(Math.floor(minW), Math.floor(minH), globalFontSize);
+        }
+    }
+    if (fontSize <= 0 || !isFinite(fontSize)) return null;
+
+    return { textData: textData, fontSize: fontSize };
+}
+
+module.exports.computeLabels = computeLabels;

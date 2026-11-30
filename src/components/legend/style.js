@@ -586,6 +586,7 @@ module.exports = function style(s, gd, legend) {
             switch (trace.type) {
                 case 'histogram2d':
                 case 'heatmap':
+                case 'heatmapcanvas':
                     ptsData = [
                         ['M-15,-2V4H15V-2Z'] // similar to contour
                     ];

@@ -198,6 +198,7 @@ module.exports = {
             bar: xyAttrs,
             box: xyAttrs,
             heatmap: xyAttrs,
+            heatmapcanvas: xyAttrs,
             contour: xyAttrs,
             histogram: xyAttrs,
             histogram2d: xyAttrs,

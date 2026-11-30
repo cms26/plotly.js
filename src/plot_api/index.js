@@ -14,6 +14,7 @@ exports._guiUpdate = main._guiUpdate;
 exports._storeDirectGUIEdit = main._storeDirectGUIEdit;
 exports.react = main.react;
 exports.updateCanvas = require('./update_canvas').default;
+exports.extendCanvas = require('./extend_canvas').default;
 exports.extendTraces = main.extendTraces;
 exports.prependTraces = main.prependTraces;
 exports.addTraces = main.addTraces;

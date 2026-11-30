@@ -1,0 +1,500 @@
+import Lib from '../../../lib';
+import Color from '../../../components/color';
+import Colorscale from '../../../components/colorscale';
+import { LINE_SPACING } from '../../../constants/alignment';
+import clean2dArray from '../../../traces/heatmap/clean_2d_array';
+import heatmapPlot from '../../../traces/heatmap/plot';
+import type { GraphDiv } from '../../../types/core/graph-div.internal';
+import * as text from './text';
+
+/** The number of colors in the lookup table between zmin and zmax. */
+const LUT_SIZE = 2048;
+
+/** Gaps and edges closer than this, in px, count as uniform. */
+const UNIFORM_TOLERANCE = 0.25;
+
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
+const colorscale: any = Colorscale;
+const computeLabels: (gd: GraphDiv, trace: any, cd0: any, xa: any, ya: any) => any = (heatmapPlot as any).computeLabels;
+
+type Canvas2D = HTMLCanvasElement;
+
+/**
+ * The colored texture of one heatmap trace: one texel per z cell. The rows
+ * form a ring buffer, so appending rows writes the new rows only.
+ */
+export interface HeatmapTexture {
+    /** The calcdata item the texture matches. */
+    cd0: any;
+    canvas: Canvas2D;
+    ctx: CanvasRenderingContext2D;
+    /** The texels per row. */
+    width: number;
+    /** The rows that the canvas can hold. */
+    capacity: number;
+    /** The texture row of logical row 0. */
+    start: number;
+    /** The logical rows in use. */
+    rows: number;
+    /**
+     * True if the rows are the rows of the user `z`, in their order. Only then
+     * can rows be appended. Otherwise the rows are the rows of `cd0.z`.
+     */
+    userRows: boolean;
+    /** True if the user rows go along x (`transpose: true`). */
+    transposed: boolean;
+    lutKey: string;
+    lut: Uint32Array;
+    zmin: number;
+    zmax: number;
+    /** The min and max z of each logical row, kept for zauto with user rows. */
+    rowMin: number[];
+    rowMax: number[];
+    /** A scratch canvas for heatmaps with non-uniform cells along both axes. */
+    scratch?: Canvas2D;
+}
+
+function pack(r: number, g: number, b: number, a: number): number {
+    return LITTLE_ENDIAN ? ((a << 24) | (b << 16) | (g << 8) | r) >>> 0 : ((r << 24) | (g << 16) | (b << 8) | a) >>> 0;
+}
+
+function lutKeyOf(trace: any): string {
+    const opts = colorscale.extractOpts(trace);
+    return [opts.min, opts.max, opts.reversescale, JSON.stringify(opts.colorscale)].join('|');
+}
+
+/**
+ * Build the color lookup table of a trace: LUT_SIZE packed RGBA colors,
+ * evenly spaced between zmin and zmax.
+ */
+function makeLut(trace: any): { lut: Uint32Array; zmin: number; zmax: number } {
+    const opts = colorscale.extractOpts(trace);
+    const zmin: number = opts.min;
+    const zmax: number = opts.max;
+    const sclFunc = colorscale.makeColorScaleFuncFromTrace(trace, { noNumericCheck: true, returnArray: true });
+    const lut = new Uint32Array(LUT_SIZE);
+    for (let i = 0; i < LUT_SIZE; i++) {
+        const c = sclFunc(zmin + ((zmax - zmin) * i) / (LUT_SIZE - 1));
+        lut[i] = pack(Math.round(c[0]), Math.round(c[1]), Math.round(c[2]), Math.round(c[3] * 255));
+    }
+    return { lut, zmin, zmax };
+}
+
+function toNumber(v: unknown): number {
+    if (typeof v === 'number') return v;
+    const n = Lib.cleanNumber(v);
+    return typeof n === 'number' ? n : NaN;
+}
+
+/**
+ * Tell if the texture can hold the user z rows in their order. Rows that
+ * plotly reorders, interpolates or converts stay in calcdata order.
+ */
+function canUseUserRows(trace: any, xa: any, ya: any): boolean {
+    if (Lib.isArray1D(trace.z) || trace.connectgaps) return false;
+    if (xa.rangebreaks || ya.rangebreaks) return false;
+    const reordered = (ax: any) => ax.type === 'category' || ax.type === 'multicategory';
+    return !reordered(xa) && !reordered(ya);
+}
+
+/**
+ * Color rows into the texture. Writes `count` source rows, starting at
+ * source row `from`, to logical rows that start at `logicalStart`.
+ */
+function writeRows(state: HeatmapTexture, source: any[], from: number, count: number, logicalStart: number): void {
+    if (count <= 0 || state.width <= 0) return;
+
+    const width = state.width;
+    const lut = state.lut;
+    const zmin = state.zmin;
+    const scale = (LUT_SIZE - 1) / (state.zmax - state.zmin || 1);
+    const last = LUT_SIZE - 1;
+
+    let done = 0;
+    while (done < count) {
+        const texRow = (state.start + logicalStart + done) % state.capacity;
+        const chunk = Math.min(count - done, state.capacity - texRow);
+        const image = state.ctx.createImageData(width, chunk);
+        const pixels = new Uint32Array(image.data.buffer);
+
+        for (let r = 0; r < chunk; r++) {
+            const row = source[from + done + r];
+            const offset = r * width;
+            if (!row) continue;
+            const len = Math.min(row.length, width);
+            for (let c = 0; c < len; c++) {
+                const v = toNumber(row[c]);
+                if (v !== v) continue; // NaN: an empty cell stays transparent
+                let idx = Math.round((v - zmin) * scale);
+                if (idx < 0) idx = 0;
+                else if (idx > last) idx = last;
+                pixels[offset + c] = lut[idx];
+            }
+        }
+
+        state.ctx.putImageData(image, 0, texRow);
+        done += chunk;
+    }
+}
+
+function rowRange(row: any): [number, number] {
+    let min = Infinity;
+    let max = -Infinity;
+    if (row) {
+        for (let c = 0; c < row.length; c++) {
+            const v = toNumber(row[c]);
+            if (v < min) min = v;
+            if (v > max) max = v;
+        }
+    }
+    return [min, max];
+}
+
+function makeCanvas(width: number, height: number): Canvas2D {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, width);
+    canvas.height = Math.max(1, height);
+    return canvas;
+}
+
+/**
+ * Build the texture again from the trace data, with room for `capacity`
+ * rows.
+ */
+export function rebuildTexture(trace: any, cd0: any, xa: any, ya: any, capacity?: number): HeatmapTexture {
+    const userRows = canUseUserRows(trace, xa, ya);
+    const source: any[] = userRows ? trace.z : cd0.z;
+    const rows = source.length;
+    const width = Lib.maxRowLength(source);
+    const cap = Math.max(rows, capacity || 0, 1);
+
+    const prev: HeatmapTexture | undefined = trace._canvasHeatmap;
+    let canvas: Canvas2D;
+    if (prev && prev.canvas.width === Math.max(1, width) && prev.canvas.height === cap) {
+        canvas = prev.canvas;
+    } else {
+        canvas = makeCanvas(width, cap);
+    }
+    const ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const lutInfo = makeLut(trace);
+    const state: HeatmapTexture = {
+        cd0,
+        canvas,
+        ctx,
+        width,
+        capacity: cap,
+        start: 0,
+        rows,
+        userRows,
+        transposed: userRows && !!trace.transpose,
+        lutKey: lutKeyOf(trace),
+        lut: lutInfo.lut,
+        zmin: lutInfo.zmin,
+        zmax: lutInfo.zmax,
+        rowMin: [],
+        rowMax: [],
+        scratch: prev && prev.scratch
+    };
+
+    writeRows(state, source, 0, rows, 0);
+
+    if (userRows) {
+        for (let i = 0; i < rows; i++) {
+            const r = rowRange(source[i]);
+            state.rowMin.push(r[0]);
+            state.rowMax.push(r[1]);
+        }
+    }
+
+    trace._canvasHeatmap = state;
+    return state;
+}
+
+/**
+ * Get the texture of a trace, building it again if the data or colors
+ * changed since the last paint.
+ */
+export function getTexture(trace: any, cd0: any, xa: any, ya: any): HeatmapTexture {
+    const state: HeatmapTexture | undefined = trace._canvasHeatmap;
+    if (state && state.cd0 === cd0 && state.lutKey === lutKeyOf(trace)) return state;
+    return rebuildTexture(trace, cd0, xa, ya);
+}
+
+/**
+ * Recolor every row of a texture, after a zmin or zmax change.
+ */
+export function recolorTexture(trace: any, state: HeatmapTexture): void {
+    const lutInfo = makeLut(trace);
+    state.lut = lutInfo.lut;
+    state.zmin = lutInfo.zmin;
+    state.zmax = lutInfo.zmax;
+    state.lutKey = lutKeyOf(trace);
+    state.ctx.clearRect(0, 0, state.canvas.width, state.canvas.height);
+    const source: any[] = state.userRows ? trace.z : state.cd0.z;
+    writeRows(state, source, 0, state.rows, 0);
+}
+
+/**
+ * Append user rows to the texture and drop rows from the front.
+ *
+ * @returns false if the texture must be built again instead
+ */
+export function appendRows(state: HeatmapTexture, newRows: any[], drop: number): boolean {
+    if (!state.userRows) return false;
+    for (let i = 0; i < newRows.length; i++) {
+        if (newRows[i] && newRows[i].length > state.width) return false;
+    }
+    if (drop > state.rows) return false;
+
+    state.start = (state.start + drop) % state.capacity;
+    state.rows -= drop;
+    state.rowMin.splice(0, drop);
+    state.rowMax.splice(0, drop);
+
+    if (state.rows + newRows.length > state.capacity) return false;
+
+    // clear the rows that the ring reuses, so short rows stay transparent
+    for (let i = 0; i < newRows.length; i++) {
+        const texRow = (state.start + state.rows + i) % state.capacity;
+        state.ctx.clearRect(0, texRow, state.width, 1);
+    }
+    writeRows(state, newRows, 0, newRows.length, state.rows);
+    state.rows += newRows.length;
+
+    for (let i = 0; i < newRows.length; i++) {
+        const r = rowRange(newRows[i]);
+        state.rowMin.push(r[0]);
+        state.rowMax.push(r[1]);
+    }
+    return true;
+}
+
+/**
+ * Get the z range of the rows in the texture, for zauto.
+ */
+export function textureRange(state: HeatmapTexture): [number, number] {
+    let min = Infinity;
+    let max = -Infinity;
+    for (let i = 0; i < state.rows; i++) {
+        if (state.rowMin[i] < min) min = state.rowMin[i];
+        if (state.rowMax[i] > max) max = state.rowMax[i];
+    }
+    return [min, max];
+}
+
+/**
+ * Bring `cd0.z`, `cd0.text` and `cd0.hovertext` up to date after appended
+ * rows. Hover and cell labels call it. Appends leave `cd0.z` stale, so a
+ * frame does not pay for data that nobody reads.
+ */
+export function refreshCalcdata(cd0: any, xa: any, ya: any): void {
+    if (!cd0 || !cd0._canvasZStale) return;
+    const trace = cd0.trace;
+    cd0.z = clean2dArray(trace.z, trace, xa, ya);
+    cd0.text = trace._text || trace.text;
+    cd0.hovertext = trace._hovertext || trace.hovertext;
+    cd0._canvasZStale = false;
+}
+
+function isUniform(px: number[]): boolean {
+    const n = px.length - 1;
+    if (n < 1) return true;
+    const step = (px[n] - px[0]) / n;
+    for (let i = 0; i < n; i++) {
+        if (Math.abs(px[i + 1] - px[i] - step) > UNIFORM_TOLERANCE) return false;
+    }
+    return true;
+}
+
+function toPixels(ax: any, edges: number[], count: number): number[] {
+    const out = new Array(count + 1);
+    for (let i = 0; i <= count; i++) out[i] = ax._offset + ax.c2p(edges[i]);
+    return out;
+}
+
+/** The texture rows of logical rows [i0, i1), as at most two segments. */
+function segments(state: HeatmapTexture, i0: number, i1: number): { tex: number; logical: number; len: number }[] {
+    const out = [];
+    let logical = i0;
+    while (logical < i1) {
+        const tex = (state.start + logical) % state.capacity;
+        const len = Math.min(i1 - logical, state.capacity - tex);
+        out.push({ tex, logical, len });
+        logical += len;
+    }
+    return out;
+}
+
+/** The index range [i0, i1) of the cells that overlap [lo, hi] in px. */
+function visibleRange(px: number[], lo: number, hi: number): [number, number] {
+    const n = px.length - 1;
+    const step = (px[n] - px[0]) / n;
+    if (!step) return [0, n];
+    let a = (lo - px[0]) / step;
+    let b = (hi - px[0]) / step;
+    if (a > b) [a, b] = [b, a];
+    return [Math.max(0, Math.floor(a) - 1), Math.min(n, Math.ceil(b) + 1)];
+}
+
+function drawLabels(ctx: CanvasRenderingContext2D, gd: GraphDiv, trace: any, cd0: any, xa: any, ya: any): void {
+    if (!trace.texttemplate) return;
+    refreshCalcdata(cd0, xa, ya);
+
+    const labels = computeLabels(gd, trace, cd0, xa, ya);
+    if (!labels) return;
+
+    const font = trace.textfont;
+    const fontSize = labels.fontSize;
+    const sclFunc = colorscale.makeColorScaleFuncFromTrace(trace, { noNumericCheck: true, returnArray: true });
+    const plotBg = (gd._fullLayout as any).plot_bgcolor;
+    const blockFont = {
+        family: font.family,
+        size: fontSize,
+        weight: font.weight,
+        style: font.style,
+        variant: font.variant
+    };
+
+    for (let k = 0; k < labels.textData.length; k++) {
+        const d = labels.textData[k];
+        let color = font.color;
+        if (!color || color === 'auto') {
+            color = Color.contrast(d.z === undefined ? plotBg : 'rgba(' + sclFunc(d.z).map(Math.round).join() + ')');
+        }
+        const block = text.measure(d.t, blockFont);
+        // the SVG label puts its first baseline here, centered on the cell
+        const y = d.y - fontSize * ((d.l * LINE_SPACING) / 2 - 1);
+        text.fillBlock(ctx, block, xa._offset + d.x, ya._offset + y, 'center', color);
+    }
+}
+
+/**
+ * Paint one heatmap trace from its texture. Uniform cells take one
+ * scaled drawImage. Non-uniform cells or gaps take one drawImage per row or
+ * per column, and both at once go through a scratch canvas.
+ *
+ * @param ctx - the 2D context, scaled to CSS pixels
+ * @param gd - the graph div
+ * @param plotinfo - the subplot of the trace
+ * @param cd - the calcdata of the trace
+ */
+export function drawHeatmap(ctx: CanvasRenderingContext2D, gd: GraphDiv, plotinfo: any, cd: any[]): void {
+    const cd0 = cd[0];
+    const trace = cd0.trace;
+    const xa = plotinfo.xaxis;
+    const ya = plotinfo.yaxis;
+
+    const state = getTexture(trace, cd0, xa, ya);
+    if (!state.rows || !state.width) return;
+
+    // rows go along y, unless the user rows are transposed
+    const rowAx = state.transposed ? xa : ya;
+    const colAx = state.transposed ? ya : xa;
+    const rowEdges = state.transposed ? cd0.x : cd0.y;
+    const colEdges = state.transposed ? cd0.y : cd0.x;
+    const rowCount = Math.min(state.rows, rowEdges.length - 1);
+    const colCount = Math.min(state.width, colEdges.length - 1);
+    if (rowCount < 1 || colCount < 1) return;
+
+    const rowPx = toPixels(rowAx, rowEdges, rowCount);
+    const colPx = toPixels(colAx, colEdges, colCount);
+    const rowGap = (state.transposed ? trace.xgap : trace.ygap) || 0;
+    const colGap = (state.transposed ? trace.ygap : trace.xgap) || 0;
+    const rowUniform = !rowGap && isUniform(rowPx);
+    const colUniform = !colGap && isUniform(colPx);
+
+    // places texture (u = column, v = row) on the figure
+    const place = (cu: number, cv: number, eu: number, ev: number) => {
+        if (state.transposed) ctx.transform(0, cu, cv, 0, ev, eu);
+        else ctx.transform(cu, 0, 0, cv, eu, ev);
+    };
+
+    const rowLo = rowAx._offset;
+    const rowHi = rowAx._offset + rowAx._length;
+    const colLo = colAx._offset;
+    const colHi = colAx._offset + colAx._length;
+    const tex = state.canvas;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(xa._offset, ya._offset, xa._length, ya._length);
+    ctx.clip();
+    ctx.globalAlpha = trace.opacity === undefined ? 1 : trace.opacity;
+    ctx.imageSmoothingEnabled = !!trace.zsmooth;
+
+    if (rowUniform && colUniform) {
+        const rh = (rowPx[rowCount] - rowPx[0]) / rowCount;
+        const cw = (colPx[colCount] - colPx[0]) / colCount;
+        const [i0, i1] = visibleRange(rowPx, rowLo, rowHi);
+        const [j0, j1] = visibleRange(colPx, colLo, colHi);
+        ctx.save();
+        place(cw, rh, colPx[0], rowPx[0]);
+        for (const seg of segments(state, i0, Math.min(i1, rowCount))) {
+            ctx.drawImage(tex, j0, seg.tex, j1 - j0, seg.len, j0, seg.logical, j1 - j0, seg.len);
+        }
+        ctx.restore();
+    } else if (colUniform) {
+        const cw = (colPx[colCount] - colPx[0]) / colCount;
+        ctx.save();
+        place(cw, 1, colPx[0], 0);
+        for (let i = 0; i < rowCount; i++) {
+            const a = Math.min(rowPx[i], rowPx[i + 1]) + Math.floor(rowGap / 2);
+            const size = Math.abs(rowPx[i + 1] - rowPx[i]) - rowGap;
+            if (size <= 0 || a > rowHi || a + size < rowLo) continue;
+            const texRow = (state.start + i) % state.capacity;
+            ctx.drawImage(tex, 0, texRow, colCount, 1, 0, a, colCount, size);
+        }
+        ctx.restore();
+    } else if (rowUniform) {
+        const rh = (rowPx[rowCount] - rowPx[0]) / rowCount;
+        ctx.save();
+        place(1, rh, 0, rowPx[0]);
+        const segs = segments(state, 0, rowCount);
+        for (let j = 0; j < colCount; j++) {
+            const a = Math.min(colPx[j], colPx[j + 1]) + Math.floor(colGap / 2);
+            const size = Math.abs(colPx[j + 1] - colPx[j]) - colGap;
+            if (size <= 0 || a > colHi || a + size < colLo) continue;
+            for (const seg of segs) {
+                ctx.drawImage(tex, j, seg.tex, 1, seg.len, a, seg.logical, size, seg.len);
+            }
+        }
+        ctx.restore();
+    } else {
+        // pass 1: columns into a scratch canvas with px along u, texels along v
+        const uMin = Math.min(colPx[0], colPx[colCount]);
+        const span = Math.ceil(Math.abs(colPx[colCount] - colPx[0])) + 1;
+        if (!state.scratch) state.scratch = makeCanvas(span, rowCount);
+        const scratch = state.scratch;
+        if (scratch.width !== span) scratch.width = span;
+        if (scratch.height !== rowCount) scratch.height = rowCount;
+        const sctx = scratch.getContext('2d') as CanvasRenderingContext2D;
+        sctx.clearRect(0, 0, scratch.width, scratch.height);
+        sctx.imageSmoothingEnabled = false;
+        const segs = segments(state, 0, rowCount);
+        for (let j = 0; j < colCount; j++) {
+            const a = Math.min(colPx[j], colPx[j + 1]) + Math.floor(colGap / 2) - uMin;
+            const size = Math.abs(colPx[j + 1] - colPx[j]) - colGap;
+            if (size <= 0) continue;
+            for (const seg of segs) {
+                sctx.drawImage(tex, j, seg.tex, 1, seg.len, a, seg.logical, size, seg.len);
+            }
+        }
+
+        // pass 2: rows of the scratch canvas onto the figure
+        ctx.save();
+        place(1, 1, 0, 0);
+        for (let i = 0; i < rowCount; i++) {
+            const a = Math.min(rowPx[i], rowPx[i + 1]) + Math.floor(rowGap / 2);
+            const size = Math.abs(rowPx[i + 1] - rowPx[i]) - rowGap;
+            if (size <= 0 || a > rowHi || a + size < rowLo) continue;
+            ctx.drawImage(scratch, 0, i, span, 1, uMin, a, span, size);
+        }
+        ctx.restore();
+    }
+
+    drawLabels(ctx, gd, trace, cd0, xa, ya);
+    ctx.restore();
+}

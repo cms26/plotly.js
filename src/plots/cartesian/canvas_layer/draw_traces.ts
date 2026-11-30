@@ -9,6 +9,7 @@ import linkTraces from '../../../traces/scatter/link_traces';
 import type { CalcData } from '../../../types/core/data.internal';
 import type { GraphDiv } from '../../../types/core/graph-div.internal';
 import * as text from './text';
+import { drawHeatmap } from './draw_heatmap';
 
 /** The calcdata of one trace: cd[0].trace is the full trace. */
 type CalcTrace = CalcData[];
@@ -452,15 +453,71 @@ function getCanvasCalcdata(gd: GraphDiv, subplotId: string): CalcTrace[] {
     out.sort((a, b) => {
         const ta: any = a[0].trace;
         const tb: any = b[0].trace;
-        return (ta.zorder || 0) - (tb.zorder || 0) || ta.index - tb.index;
+        const layerA = isHeatmap(a) ? 0 : 1;
+        const layerB = isHeatmap(b) ? 0 : 1;
+        return (ta.zorder || 0) - (tb.zorder || 0) || layerA - layerB || ta.index - tb.index;
     });
     return out;
 }
 
+function isHeatmap(cd: CalcTrace): boolean {
+    return (cd[0].trace as any)._module.categories.includes('2dMap');
+}
+
 /**
- * Paint all canvas traces of the figure, subplot by subplot. The paint
- * order of one trace matches SVG scatter: own fill, the fill of the next
- * trace that fills to this one, lines, then markers.
+ * Paint one scatter-like trace. The paint order matches SVG scatter: own
+ * fill, the fill of the next trace that fills to this one, error bars,
+ * lines, markers, then text.
+ */
+function paintScatterTrace(
+    ctx: CanvasRenderingContext2D,
+    geom: TraceGeometry,
+    byTrace: Map<any, TraceGeometry>,
+    plotinfo: any,
+    fullLayout: any
+): void {
+    const trace = geom.trace;
+    const xa = plotinfo.xaxis;
+    const ya = plotinfo.yaxis;
+    const opacity = trace.opacity === undefined ? 1 : trace.opacity;
+    if (!opacity) return;
+
+    ctx.save();
+    ctx.translate(xa._offset, ya._offset);
+    ctx.globalAlpha = opacity;
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, xa._length, ya._length);
+    ctx.clip();
+
+    fillPath(ctx, geom.ownFillPath, trace.fillcolor);
+
+    const next = trace._nexttrace && byTrace.get(trace._nexttrace);
+    if (next && next.nextFillPath) {
+        const nextOpacity = next.trace.opacity === undefined ? 1 : next.trace.opacity;
+        ctx.globalAlpha = nextOpacity;
+        fillPath(ctx, next.nextFillPath, next.trace.fillcolor);
+        ctx.globalAlpha = opacity;
+    }
+
+    strokeErrorBars(ctx, geom.cd, plotinfo);
+    if (subTypes.hasLines(trace)) strokeLines(ctx, geom);
+
+    const clipMarkers = trace.cliponaxis !== false;
+    if (!clipMarkers) ctx.restore();
+
+    // markers set d.mrc, which the text offset reads
+    if (subTypes.hasMarkers(trace)) drawMarkers(ctx, geom.cd, plotinfo, clipMarkers);
+    if (subTypes.hasText(trace)) drawText(ctx, geom.cd, plotinfo, clipMarkers, fullLayout);
+
+    if (clipMarkers) ctx.restore();
+    ctx.restore();
+}
+
+/**
+ * Paint all canvas traces of the figure, subplot by subplot. In one zorder,
+ * heatmaps go under scatter traces, as the SVG trace layers do.
  *
  * @param gd - the graph div
  * @param ctx - the 2D context, scaled to CSS pixels
@@ -476,58 +533,21 @@ export default function drawTraces(gd: GraphDiv, ctx: CanvasRenderingContext2D):
         const cdSubplot = getCanvasCalcdata(gd, subplots[s]);
         if (!cdSubplot.length) continue;
 
-        const sorted = linkTraces(gd, plotinfo, cdSubplot);
-        const xa = plotinfo.xaxis;
-        const ya = plotinfo.yaxis;
-
-        const geoms = new Array(sorted.length);
-        const byTrace = new Map();
+        const scatterCds = cdSubplot.filter((cd) => !isHeatmap(cd));
+        const sorted: CalcTrace[] = scatterCds.length ? linkTraces(gd, plotinfo, scatterCds) : [];
+        const byTrace = new Map<any, TraceGeometry>();
         for (let i = 0; i < sorted.length; i++) {
-            geoms[i] = computeGeometry(sorted[i], plotinfo);
-            byTrace.set(sorted[i][0].trace, geoms[i]);
+            byTrace.set(sorted[i][0].trace, computeGeometry(sorted[i], plotinfo));
         }
 
-        ctx.save();
-        ctx.translate(xa._offset, ya._offset);
-
-        for (let i = 0; i < geoms.length; i++) {
-            const geom = geoms[i];
-            const trace = geom.trace;
-            const opacity = trace.opacity === undefined ? 1 : trace.opacity;
-            if (!opacity) continue;
-
-            ctx.save();
-            ctx.globalAlpha = opacity;
-
-            ctx.save();
-            ctx.beginPath();
-            ctx.rect(0, 0, xa._length, ya._length);
-            ctx.clip();
-
-            fillPath(ctx, geom.ownFillPath, trace.fillcolor);
-
-            const next = trace._nexttrace && byTrace.get(trace._nexttrace);
-            if (next && next.nextFillPath) {
-                const nextOpacity = next.trace.opacity === undefined ? 1 : next.trace.opacity;
-                ctx.globalAlpha = nextOpacity;
-                fillPath(ctx, next.nextFillPath, next.trace.fillcolor);
-                ctx.globalAlpha = opacity;
+        for (let i = 0; i < cdSubplot.length; i++) {
+            const cd = cdSubplot[i];
+            if (isHeatmap(cd)) {
+                drawHeatmap(ctx, gd, plotinfo, cd);
+            } else {
+                const geom = byTrace.get(cd[0].trace);
+                if (geom) paintScatterTrace(ctx, geom, byTrace, plotinfo, fullLayout);
             }
-
-            strokeErrorBars(ctx, geom.cd, plotinfo);
-            if (subTypes.hasLines(trace)) strokeLines(ctx, geom);
-
-            const clipMarkers = trace.cliponaxis !== false;
-            if (!clipMarkers) ctx.restore();
-
-            // markers set d.mrc, which the text offset reads
-            if (subTypes.hasMarkers(trace)) drawMarkers(ctx, geom.cd, plotinfo, clipMarkers);
-            if (subTypes.hasText(trace)) drawText(ctx, geom.cd, plotinfo, clipMarkers, fullLayout);
-
-            if (clipMarkers) ctx.restore();
-            ctx.restore();
         }
-
-        ctx.restore();
     }
 }
