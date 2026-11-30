@@ -27,6 +27,9 @@ These changes are on the cms26 fork only. At a release, the build generates this
 - `heatmapcanvas` with uneven row or column spacing snaps cell edges to device pixels, so cells thinner than a pixel leave no seams. Uneven rows also draw from the max-reduced column levels.
 - `heatmapcanvas` recolors from a `Float32Array` of values, keeps rows in a ring buffer, and hovers without a `cd0.z` rebuild.
 
+### Fixed
+- `Plotly.updateCanvas` with new annotations autoranges from them. Before, each new annotation kept the autorange extremes of the old annotation at the same index, because `handleArrayContainerDefaults` relinks private keys.
+
 ### Notes for other sessions
 - Read the "Notes for sessions that work on the canvas code" in [CLAUDE.md](CLAUDE.md) before you change this code.
 - The user guides are [lib/scattercanvas.md](lib/scattercanvas.md) and [lib/heatmapcanvas.md](lib/heatmapcanvas.md).

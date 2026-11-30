@@ -1123,6 +1123,25 @@ describe('Plotly.updateCanvas', () => {
         expectColor(dataPixel(gd, 5, 2), BLANK, 'old position');
     });
 
+    it('autoranges from the new annotations, not from the old ones at the same index', async () => {
+        await Plotly.newPlot(gd, [{ type: 'scattercanvas', x: [0, 10], y: [0, 10], mode: 'lines' }], {
+            width: 400,
+            height: 300,
+            annotations: [{ x: 5, y: 100, yref: 'y', text: 'far' }]
+        });
+        expect(gd._fullLayout.yaxis.range[1]).toBeGreaterThan(100);
+        const fallbacks = spyFallback();
+
+        // a new annotation at the same index, inside the data
+        await Plotly.updateCanvas(gd, {}, { annotations: [{ x: 5, y: 5, yref: 'y', text: 'near' }] });
+        expect(gd._fullLayout.yaxis.range[1]).toBeLessThan(20);
+
+        // and one that reaches further than the data again
+        await Plotly.updateCanvas(gd, {}, { annotations: [{ x: 5, y: -50, yref: 'y', text: 'low' }] });
+        expect(gd._fullLayout.yaxis.range[0]).toBeLessThan(-50);
+        expect(fallbacks()).toBe(0);
+    });
+
     it('repaints synchronously', async () => {
         await Plotly.newPlot(
             gd,

@@ -307,6 +307,7 @@ The trace folders keep a JavaScript `index.js`, because `tasks/generate_entry_po
 - `cd0._canvasLines` marks lazy scatter calcdata. `materialize` replaces it in `gd.calcdata` for hover and selection.
 - The fast paths call `repaintOrDefer`, not `repaint`, so that `batchCanvas` can merge repaints.
 - A fast path that cannot apply an update hands the whole update to `Plotly.update` or `Plotly.extendTraces`. It never applies part of it.
+- New shapes and annotations get their private keys, such as `_extremes`, from the old items at the same index. A fast path that replaces them must compute their autorange again: shapes with `calcAutorange`, annotations with `calcAutorange.fromDrawn` after they draw.
 - A color range change must redraw the colorbar. A bug once dropped this when every trace in the update took the heatmap z path.
 
 ## How to test

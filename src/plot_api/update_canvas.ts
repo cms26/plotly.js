@@ -9,6 +9,7 @@ import handleXYDefaults from '../traces/scatter/xy_defaults';
 import handleXYZDefaults from '../traces/heatmap/xyz_defaults';
 import Colorscale from '../components/colorscale';
 import colorscaleCalc from '../components/colorscale/calc';
+import annotationsAutorange from '../components/annotations/calc_autorange';
 import updateEdges from './canvas_heatmap_edges';
 import { rebuildTexture, recolorTexture, textureRange } from '../plots/cartesian/canvas_layer/draw_heatmap';
 import { canUseLazy, lazyCalc } from '../traces/scattercanvas/lazy';
@@ -430,8 +431,13 @@ export default function updateCanvas(
     if (colorsChanged) Registry.getComponentMethod('colorbar', 'draw')(gd);
     if (layoutKeys.indexOf('shapes') !== -1) Registry.getComponentMethod('shapes', 'calcAutorange')(gd);
 
-    // annotations measure themselves when they draw, and autorange needs that
-    if (layoutKeys.indexOf('annotations') !== -1) Registry.getComponentMethod('annotations', 'draw')(gd);
+    // annotations measure themselves when they draw, and autorange needs that.
+    // The new items took the extremes of the old items at the same index, so
+    // compute them again.
+    if (layoutKeys.indexOf('annotations') !== -1) {
+        Registry.getComponentMethod('annotations', 'draw')(gd);
+        (annotationsAutorange as any).fromDrawn(gd);
+    }
     if (layoutKeys.indexOf('shapes') !== -1) Registry.getComponentMethod('shapes', 'draw')(gd);
 
     updateRanges(gd);

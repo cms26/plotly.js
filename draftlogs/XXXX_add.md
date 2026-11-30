@@ -5,3 +5,4 @@
 - Draw dense `scattercanvas` lines with the first, last, lowest and highest point of each pixel column, and keep lines-only `scattercanvas` data as arrays after fast-path updates [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Show the peak of the columns in each pixel when a `heatmapcanvas` has more columns than device pixels [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Paint no seams between `heatmapcanvas` cells thinner than a pixel with uneven spacing, and keep column peaks with uneven rows [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
+- Autorange from the new annotations after `Plotly.updateCanvas`, not from the old annotations at the same index [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]

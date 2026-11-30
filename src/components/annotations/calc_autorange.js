@@ -15,6 +15,9 @@ module.exports = function calcAutorange(gd) {
     }
 };
 
+// for callers that drew the annotations already, such as Plotly.updateCanvas
+module.exports.fromDrawn = annAutorange;
+
 function annAutorange(gd) {
     var fullLayout = gd._fullLayout;
 
