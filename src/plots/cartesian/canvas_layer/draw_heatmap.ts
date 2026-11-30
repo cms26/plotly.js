@@ -559,6 +559,29 @@ function drawLabels(ctx: CanvasRenderingContext2D, gd: GraphDiv, trace: any, cd0
 }
 
 /**
+ * Pick the mip level to draw from. With more columns than device pixels,
+ * plain scaling skips columns and can drop a one-column peak. Then use the
+ * finest level whose texels are at least one device pixel wide.
+ *
+ * @param state - the texture state
+ * @param cw - the column width in CSS pixels
+ * @param ratio - device pixels per CSS pixel
+ * @returns the level, or null to draw from the full texture
+ */
+function pickMipLevel(state: HeatmapTexture, cw: number, ratio: number): MipLevel | null {
+    // columns per device pixel; at most 1 means no column gets skipped
+    const colsPerPixel = 1 / (Math.abs(cw) * ratio);
+    if (!(colsPerPixel > 1)) return null;
+    if (!state.mips) buildMips(state);
+    let level: MipLevel | null = null;
+    for (const m of state.mips!) {
+        level = m;
+        if (m.factor >= colsPerPixel) break;
+    }
+    return level;
+}
+
+/**
  * Paint one heatmap trace from its texture. Uniform cells take one
  * scaled drawImage. Non-uniform cells or gaps take one drawImage per row or
  * per column, and both at once go through a scratch canvas.
@@ -612,39 +635,33 @@ export function drawHeatmap(ctx: CanvasRenderingContext2D, gd: GraphDiv, plotinf
     ctx.globalAlpha = trace.opacity === undefined ? 1 : trace.opacity;
     ctx.imageSmoothingEnabled = !!trace.zsmooth;
 
+    const ratio = (ctx.canvas as any)._plotlyPixelRatio || 1;
+    // snaps a cell edge to a device pixel, so that cells drawn one by one
+    // tile without anti-aliased seams between them
+    const snap = (v: number) => Math.round(v * ratio) / ratio;
+
+    // the last mip texel can reach past the last column: clip it
+    const clipToExtent = () => {
+        ctx.beginPath();
+        const c0 = Math.min(colPx[0], colPx[colCount]);
+        const r0 = Math.min(rowPx[0], rowPx[rowCount]);
+        const cs = Math.abs(colPx[colCount] - colPx[0]);
+        const rs = Math.abs(rowPx[rowCount] - rowPx[0]);
+        if (state.transposed) ctx.rect(r0, c0, rs, cs);
+        else ctx.rect(c0, r0, cs, rs);
+        ctx.clip();
+    };
+
     if (rowUniform && colUniform) {
         const rh = (rowPx[rowCount] - rowPx[0]) / rowCount;
         const cw = (colPx[colCount] - colPx[0]) / colCount;
         const [i0, i1] = visibleRange(rowPx, rowLo, rowHi);
         const [j0, j1] = visibleRange(colPx, colLo, colHi);
-        // with more columns than device pixels, plain scaling skips columns and
-        // can drop a one-column peak. Draw from the finest mip level whose
-        // texels are at least one device pixel wide instead.
-        const ratio = (ctx.canvas as any)._plotlyPixelRatio || 1;
-        // columns per device pixel; at most 1 means no column gets skipped
-        const colsPerPixel = 1 / (Math.abs(cw) * ratio);
-        let level: MipLevel | null = null;
-        if (colsPerPixel > 1) {
-            if (!state.mips) buildMips(state);
-            const mips = state.mips!;
-            for (let m = 0; m < mips.length; m++) {
-                level = mips[m];
-                if (level.factor >= colsPerPixel) break;
-            }
-        }
+        const level = pickMipLevel(state, cw, ratio);
 
         ctx.save();
         if (level) {
-            // the last mip texel can reach past the last column: clip it
-            ctx.beginPath();
-            const c0 = Math.min(colPx[0], colPx[colCount]);
-            const r0 = Math.min(rowPx[0], rowPx[rowCount]);
-            const cs = Math.abs(colPx[colCount] - colPx[0]);
-            const rs = Math.abs(rowPx[rowCount] - rowPx[0]);
-            if (state.transposed) ctx.rect(r0, c0, rs, cs);
-            else ctx.rect(c0, r0, cs, rs);
-            ctx.clip();
-
+            clipToExtent();
             const f = level.factor;
             const k0 = Math.floor(j0 / f);
             const k1 = Math.min(level.width, Math.ceil(j1 / f));
@@ -661,14 +678,20 @@ export function drawHeatmap(ctx: CanvasRenderingContext2D, gd: GraphDiv, plotinf
         ctx.restore();
     } else if (colUniform) {
         const cw = (colPx[colCount] - colPx[0]) / colCount;
+        const level = pickMipLevel(state, cw, ratio);
+        const src = level ? level.canvas : tex;
+        const f = level ? level.factor : 1;
+        const srcWidth = level ? level.width : colCount;
         ctx.save();
-        place(cw, 1, colPx[0], 0);
+        if (level) clipToExtent();
+        place(cw * f, 1, colPx[0], 0);
         for (let i = 0; i < rowCount; i++) {
-            const a = Math.min(rowPx[i], rowPx[i + 1]) + Math.floor(rowGap / 2);
-            const size = Math.abs(rowPx[i + 1] - rowPx[i]) - rowGap;
-            if (size <= 0 || a > rowHi || a + size < rowLo) continue;
+            const a = snap(Math.min(rowPx[i], rowPx[i + 1]) + Math.floor(rowGap / 2));
+            const b = snap(Math.max(rowPx[i], rowPx[i + 1]) - Math.ceil(rowGap / 2));
+            const size = b - a;
+            if (size <= 0 || a > rowHi || b < rowLo) continue;
             const texRow = (state.start + i) % state.capacity;
-            ctx.drawImage(tex, 0, texRow, colCount, 1, 0, a, colCount, size);
+            ctx.drawImage(src, 0, texRow, srcWidth, 1, 0, a, srcWidth, size);
         }
         ctx.restore();
     } else if (rowUniform) {
@@ -677,9 +700,10 @@ export function drawHeatmap(ctx: CanvasRenderingContext2D, gd: GraphDiv, plotinf
         place(1, rh, 0, rowPx[0]);
         const segs = segments(state, 0, rowCount);
         for (let j = 0; j < colCount; j++) {
-            const a = Math.min(colPx[j], colPx[j + 1]) + Math.floor(colGap / 2);
-            const size = Math.abs(colPx[j + 1] - colPx[j]) - colGap;
-            if (size <= 0 || a > colHi || a + size < colLo) continue;
+            const a = snap(Math.min(colPx[j], colPx[j + 1]) + Math.floor(colGap / 2));
+            const b = snap(Math.max(colPx[j], colPx[j + 1]) - Math.ceil(colGap / 2));
+            const size = b - a;
+            if (size <= 0 || a > colHi || b < colLo) continue;
             for (const seg of segs) {
                 ctx.drawImage(tex, j, seg.tex, 1, seg.len, a, seg.logical, size, seg.len);
             }
@@ -710,9 +734,10 @@ export function drawHeatmap(ctx: CanvasRenderingContext2D, gd: GraphDiv, plotinf
         ctx.save();
         place(1, 1, 0, 0);
         for (let i = 0; i < rowCount; i++) {
-            const a = Math.min(rowPx[i], rowPx[i + 1]) + Math.floor(rowGap / 2);
-            const size = Math.abs(rowPx[i + 1] - rowPx[i]) - rowGap;
-            if (size <= 0 || a > rowHi || a + size < rowLo) continue;
+            const a = snap(Math.min(rowPx[i], rowPx[i + 1]) + Math.floor(rowGap / 2));
+            const b = snap(Math.max(rowPx[i], rowPx[i + 1]) - Math.ceil(rowGap / 2));
+            const size = b - a;
+            if (size <= 0 || a > rowHi || b < rowLo) continue;
             ctx.drawImage(scratch, 0, i, span, 1, uMin, a, span, size);
         }
         ctx.restore();

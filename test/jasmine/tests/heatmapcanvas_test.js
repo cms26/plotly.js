@@ -837,6 +837,58 @@ describe('heatmapcanvas mip levels', () => {
         expect(hotPixelsAt(1234)).toBeGreaterThan(0);
     });
 
+    // 300 rows at one spacing, then 300 at a 15 times smaller spacing,
+    // as when a 250 ms stream switches to one row per frame. Rows are
+    // thinner than a pixel, and not uniform.
+    async function plotUneven() {
+        const rows = 600;
+        const z = [];
+        const y = [];
+        let t = 0;
+        for (let i = 0; i < rows; i++) {
+            z.push(wideRow(1234));
+            y.push(t);
+            t += i < rows / 2 ? 15 : 1;
+        }
+        await Plotly.newPlot(
+            gd,
+            [
+                {
+                    type: 'heatmapcanvas',
+                    z,
+                    y,
+                    zmin: 0,
+                    zmax: 10,
+                    colorscale: [
+                        [0, 'blue'],
+                        [1, 'red']
+                    ],
+                    showscale: false
+                }
+            ],
+            layout()
+        );
+        canvasLayer.flush(gd);
+    }
+
+    it('keeps one-column peaks with non-uniform rows', async () => {
+        await plotUneven();
+        expect(gd._fullData[0]._canvasHeatmap.mips.length).toBeGreaterThan(0);
+        expect(hotPixelsAt(1234)).toBeGreaterThan(0);
+    });
+
+    it('paints no seams between non-uniform rows thinner than a pixel', async () => {
+        await plotUneven();
+        const xa = gd._fullLayout.xaxis;
+        const ya = gd._fullLayout.yaxis;
+        const x = xa._offset + xa.c2p(100);
+        let seams = 0;
+        for (let py = ya._offset + 2; py < ya._offset + ya._length - 2; py++) {
+            if (readPixel(gd, x, py)[3] < 255) seams++;
+        }
+        expect(seams).toBe(0);
+    });
+
     it('updates the mip levels on append and recolor', async () => {
         await plotWide(20);
         await Plotly.extendCanvas(gd, { z: [[wideRow(3000)]] }, [0], 20);

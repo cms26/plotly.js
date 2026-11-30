@@ -24,6 +24,7 @@ These changes are on the cms26 fork only. At a release, the build generates this
 - Dense `scattercanvas` lines (more than 2 points per pixel column, x in order) draw the first, last, lowest and highest point of each column.
 - Lines-only `scattercanvas` traces keep their coordinate arrays after fast-path updates. Hover and selection build the full calcdata on demand. `gd.calcdata[i]` then has one item.
 - `heatmapcanvas` keeps max-reduced column levels and draws from them when there are more columns than device pixels. Peaks stay visible.
+- `heatmapcanvas` with uneven row or column spacing snaps cell edges to device pixels, so cells thinner than a pixel leave no seams. Uneven rows also draw from the max-reduced column levels.
 - `heatmapcanvas` recolors from a `Float32Array` of values, keeps rows in a ring buffer, and hovers without a `cd0.z` rebuild.
 
 ### Notes for other sessions
