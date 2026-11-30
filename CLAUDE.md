@@ -1,0 +1,238 @@
+# CLAUDE.md
+
+This file guides Claude in this fork of plotly.js. It covers two kinds of work:
+
+- **Work on plotly.js itself.** Follow the repository rules in @AGENTS.md. The rest of this file does not change them.
+- **An app upgrade from an older plotly.js to this fork.** Follow the guide below. Use it for apps on plotly.js 1.x or 2.x, the versions that still have `heatmapgl`.
+
+# Upgrade guide: plotly.js 1.x or 2.x to this fork
+
+## What this fork is
+
+This fork is plotly.js 4.3.0 with canvas traces for plots that update often:
+
+| Addition | Use it for | Guide |
+|---|---|---|
+| `scattercanvas` trace | lines, markers, fills and error bars that redraw often. It takes every `scattergl` attribute. | [lib/scattercanvas.md](lib/scattercanvas.md) |
+| `heatmapcanvas` trace | heatmaps, spectrograms and waterfalls. It takes every `heatmap` attribute. It replaces `heatmapgl`. | [lib/heatmapcanvas.md](lib/heatmapcanvas.md) |
+| `Plotly.updateCanvas(gd, traceUpdate, layoutUpdate, traces)` | new data arrays, shapes, annotations, and heatmap colors, without the full redraw | both guides |
+| `Plotly.extendCanvas(gd, update, indices, maxPoints)` | appended points or heatmap rows, without the full redraw | both guides |
+
+On a figure with a canvas trace, plotly also paints the shapes and annotations that the user cannot edit onto the canvas.
+
+The fast paths take the arguments of `Plotly.update` and `Plotly.extendTraces`. If they cannot apply an update, they hand it to those functions. The result is still correct, only slower.
+
+## Plan the upgrade in this order
+
+1. Get the fork into the app (next section).
+2. Run `Plotly.validate` on every figure the app makes. Fix each error.
+3. Replace the removed functions and trace types.
+4. Replace the removed and renamed attributes.
+5. Check the changed defaults, with screenshots before and after.
+6. Move the plots that update often to the canvas traces and fast paths.
+7. Verify, with the checklist at the end.
+
+Do steps 2 to 5 first, and keep the old trace types until they pass. Then do step 6. Mixing the two makes visual differences hard to trace.
+
+## Step 1: get the fork into the app
+
+The files in `dist/` are the upstream 4.3.0 build. **They do not contain the canvas traces.** Do not edit `dist/`. Build a bundle instead.
+
+The build needs Node 22 and npm 10.
+
+```sh
+git clone https://github.com/cms26/plotly.js.git
+cd plotly.js
+npm i
+
+# every trace, written to dist/plotly-app.min.js
+npm run custom-bundle -- --out app
+
+# or only the traces the app uses, which makes a smaller bundle
+npm run custom-bundle -- --traces scatter,scattercanvas,heatmapcanvas,heatmap,bar --out app
+
+# add --unminified for a readable dist/plotly-app.js
+```
+
+A bundle with `scatter`, `scattercanvas` and `heatmapcanvas` only is about 1.2 MB minified. Copy the bundle into the app. Then delete it from `dist/`, and do not commit it to this repository. Do not use `npm run bundle`, because it overwrites the committed files in `dist/`.
+
+An app that imports `plotly.js` through a bundler can depend on the fork from GitHub. Then the bundler compiles `lib/index.js` and `src/`. Some files in `src/` are TypeScript. The bundler must compile TypeScript in `node_modules` (esbuild and Vite do this).
+
+For a partial bundle, register the canvas traces:
+
+```js
+Plotly.register([require('plotly.js/lib/scattercanvas'), require('plotly.js/lib/heatmapcanvas')]);
+```
+
+## Step 2: validate every figure
+
+`Plotly.validate(data, layout)` lists the attributes and trace types that the new version does not know. Run it on every figure, for example in a test or in a development build:
+
+```js
+const errors = Plotly.validate(figure.data, figure.layout);
+if (errors.length) console.warn(errors.map((e) => e.msg));
+```
+
+**Plotly does not throw on removed traces or attributes.** It drops them without a message:
+
+- A trace with `type: 'heatmapgl'` becomes an invisible `scatter`. The plot is empty.
+- A trace with `type: 'pointcloud'` becomes a `scatter`.
+- A string `title` is ignored. The title disappears.
+
+So a figure that renders can still be wrong. Do not skip this step.
+
+## Step 3: replace removed functions and trace types
+
+### Functions
+
+| Old | New | Removed in |
+|---|---|---|
+| `Plotly.plot(gd, data, layout)` | `Plotly.newPlot(gd, data, layout)` for a new plot, `Plotly.react(gd, data, layout)` for updates | 2.0 |
+| `Plotly.d3` | import `d3` in the app | 2.0 |
+| `Plotly.Queue` | no replacement. Keep undo history in the app. | 2.0 |
+| methods of `Plotly.Fx` and `Plotly.Plots` that the app calls | check that each one still exists. 2.0 removed many of them. | 2.0 |
+| jQuery events, such as `$(gd).on('plotly_click', …)` | `gd.on('plotly_click', …)` | 3.0 |
+| AMD `define`/`require` loading of the bundle | a script tag, CommonJS or ES module import | 3.0 |
+| `Plotly.Plots.graphJson(gd, dataOnly, mode, …)` | drop the `mode` argument | 4.0 |
+| `Plotly.react`, `Plotly.restyle` or `Plotly.update` in a frame loop | `Plotly.updateCanvas`, on canvas traces | this fork |
+| `Plotly.extendTraces` in a frame loop | `Plotly.extendCanvas`, on canvas traces | this fork |
+
+### Trace types
+
+| Old | New | Removed in |
+|---|---|---|
+| `heatmapgl` | `heatmapcanvas`. It takes the same attributes. Use `heatmap` if the plot does not update often. | 3.0 |
+| `pointcloud` | `scattergl` with `mode: 'markers'`, or `scattercanvas` for up to tens of thousands of points | 3.0 |
+| `contourgl` | `contour` | 2.0 |
+| `area` | `barpolar` | 2.0 |
+| `scattermapbox`, `choroplethmapbox`, `densitymapbox` | `scattermap`, `choroplethmap`, `densitymap`. The `mapbox` subplot becomes `map`. | 4.0 |
+| `transforms` on any trace | do the filter, groupby or aggregation in the app before plotting | 3.0 |
+
+## Step 4: replace removed and renamed attributes
+
+| Old | New | Removed in |
+|---|---|---|
+| `title: 'text'`, on layout, axes, colorbars and legends | `title: {text: 'text'}` | 3.0 |
+| `titlefont` | `title.font` | 3.0 |
+| `titleposition`, `titleside`, `titleoffset` | `title.position`, `title.side`, `title.offset` | 3.0 |
+| `bar.bardir` | `bar.orientation` | 3.0 |
+| `annotation.ref` | `annotation.xref` and `annotation.yref` | 3.0 |
+| `error_x.opacity`, `error_y.opacity` | the alpha of `error_x.color`, `error_y.color`, such as `rgba(0, 0, 0, 0.5)` | 3.0 |
+| `scene.cameraposition` | `scene.camera` | 3.0 |
+| `surface.zmin`, `zmax`, `zauto` | `surface.cmin`, `cmax`, `cauto` | 3.0 |
+| axis `autotick` | `tickmode: 'auto'` | 3.0 |
+| config `plot3dPixelRatio` | no replacement | 3.0 |
+| `bar.t`, `bar.r`, `scatter.t`, `scatter.r`, `layout.radialaxis`, `layout.angularaxis` | `barpolar`, `scatterpolar` and `layout.polar` | 2.0 |
+| all `*src` attributes, such as `xsrc`, and `layout.hidesources` | the data arrays themselves | 4.0 |
+| trace `stream` | no replacement | 4.0 |
+| config `showLink`, `linkText`, `sendData`, `showSources`, `showEditInChartStudio` | no replacement | 4.0 |
+| config `mapboxAccessToken` | no replacement. The `*map` traces do not need a token. | 4.0 |
+
+MathJax: 2.0 stopped loading the MathJax config by default. 4.0 dropped MathJax 2. Use MathJax 3 or 4.
+
+## Step 5: check the changed defaults
+
+These do not cause errors. They change what the user sees. Compare screenshots before and after.
+
+| Change | Since | To keep the old look |
+|---|---|---|
+| `hovermode` defaults to `'closest'` | 2.0 | set `layout.hovermode` to the old value, such as `'x'` |
+| the hover and spike buttons leave the modebar | 2.0 | add them with `layout.modebar.add` |
+| `spikedistance` is `-1` and `spikesnap` is `'hovered data'` | 2.0 | set them on the layout and axes |
+| `textposition` defaults to `'auto'` on `bar`, `histogram` and `waterfall` | 2.0 | set `textposition: 'none'` |
+| legend and colorbar title fonts are larger | 2.0 | set `legend.title.font` and `colorbar.title.font` |
+| `scattergl` selection event data matches `scatter` | 2.0 | update the code that reads the selected points |
+| colors go through culori instead of TinyColor | 4.0 | see the list below |
+| an overlaying axis defaults to `tickmode: 'sync'` | 4.0 | set `tickmode: 'auto'` on that axis |
+| `splom` axes default to `matches: true` | 4.0 | set `matches: false` |
+| `geo.fitbounds` defaults to `'locations'` | 4.0 | set `fitbounds: false` |
+| `hoveranywhere` and `clickanywhere` events give data values in `xvals` and `yvals`. Date and category axes give strings, not numbers. | 4.0 | convert the values in the event handler |
+| the double-click delay is 500 ms, not 300 ms | 4.1 | set config `doubleClickDelay: 300` |
+
+The color change in 4.0 affects color strings:
+
+- `rgb(0.5, 0.2, 0.1)` with 0–1 fractions no longer means percentages. Use 0–255 values.
+- `hsv()` strings are not valid.
+- `rgb()` takes an alpha now, so `rgb(255, 0, 0, 0.5)` is half transparent.
+- Strings that are not valid CSS are rejected, for example `hsl(120, 50% 50%)`.
+- Automatic text and border colors follow the WCAG contrast ratio. Labels on mid-tone fills can switch from dark to white.
+
+## Step 6: move the plots that update often to the canvas
+
+Move a plot only if it updates often, such as a live trace, a spectrogram or a waterfall. Static plots gain nothing.
+
+### Choose the trace type
+
+| The app has | Use |
+|---|---|
+| `heatmapgl`, or `heatmap` that updates often | `heatmapcanvas` |
+| `scattergl` or `scatter` lines that update often, with up to tens of thousands of points per trace | `scattercanvas` |
+| `scattergl` with hundreds of thousands of points per trace | keep `scattergl` |
+| many WebGL plots on one page, which hit the browser limit on WebGL contexts | `scattercanvas` and `heatmapcanvas`. They use no WebGL. |
+
+Change `type` only. Keep every other attribute, so that the screenshots stay comparable.
+
+### Change the update calls
+
+| Old call in the frame loop | New call |
+|---|---|
+| `Plotly.react(gd, data, layout)` with new `y` | `Plotly.updateCanvas(gd, {y: [y0, y1]}, {}, [0, 1])` |
+| `Plotly.react` with new `shapes` or `annotations` | `Plotly.updateCanvas(gd, {}, {shapes, annotations})` |
+| `Plotly.extendTraces(gd, {y: [[v]]}, [0], max)` | `Plotly.extendCanvas(gd, {y: [[v]]}, [0], max)` |
+| `Plotly.extendTraces(gd, {z: [[row]], y: [[t]]}, [0], max)` on a spectrogram | `Plotly.extendCanvas(gd, {z: [[row]], y: [[t]]}, [0], max)` |
+| `Plotly.restyle(gd, {zmin, zmax})` from a dB range control | `Plotly.updateCanvas(gd, {zmin: [lo], zmax: [hi]}, {}, [0])` |
+| `Plotly.restyle(gd, {colorscale: name})` from a colormap control | `Plotly.updateCanvas(gd, {colorscale: [name]}, {}, [0])` |
+
+Keep style changes, titles and axis settings on `Plotly.update` or `Plotly.relayout`. Do not mix them into the frame loop, because they make the call fall back.
+
+The fast paths emit no `plotly_afterplot`, `plotly_restyle` or `plotly_update` events. If the app listens to these events after each frame, call the listener code directly.
+
+### Spectrogram and waterfall setup
+
+- Put time on the x axis: one spectrum per `z` row, with `transpose: true`. Send `x` with the rows.
+- Prefer `x0` and `dx` to a growing `x` array. Then the time axis does not redraw each frame.
+- Set `zmin` and `zmax` to the dB range. With `zauto`, a range change recolors the whole matrix.
+- If spectra arrive faster than the display refreshes, collect them. Send one `extendCanvas` call per animation frame.
+
+### Reference numbers
+
+Measured in headless Chrome. Use them to check that the fast paths are in use, not as targets.
+
+| Plot | Old | New |
+|---|---|---|
+| 4 lines of 4,000 points, a fill, 30 shapes, 15 annotations: one frame | about 25 ms with `Plotly.react` | about 6 ms with `Plotly.updateCanvas` |
+| 1024 × 1500 waterfall: one new row, scrolling time axis | about 420 ms with `heatmap` and `Plotly.extendTraces` | about 2–4 ms with `heatmapcanvas` and `Plotly.extendCanvas` |
+| the same, with a fixed time axis (`x0` and `dx`) | — | about 0.7 ms |
+| the same: dB range change | about 55 ms with `Plotly.restyle` | about 26 ms with `Plotly.updateCanvas` |
+| the same: colormap change | — | about 14 ms with `Plotly.updateCanvas` |
+| the same: hover right after a new row | about 55 ms | about 2 ms |
+
+If a frame costs much more than these numbers, an update probably falls back. Count the `plotly_update` events, or set a breakpoint in `Plotly.update` and `Plotly.extendTraces`.
+
+### Known differences from the SVG traces
+
+- Shapes with `layer: 'below'` paint above the gridlines, not under them.
+- The canvas sits above the axis lines, as the `scattergl` canvas does.
+- Canvas text supports `<br>`, `<b>` and `<i>`. It drops other tags and keeps their text.
+- Shapes and annotations that the user can edit stay in SVG. So do annotations with `hovertext`, `captureevents`, links or MathJax.
+- `heatmapcanvas` with `zsmooth: 'best'` uses the browser's smoothing, as `'fast'` does.
+- Range-slider previews do not show canvas traces.
+
+## Step 7: verify
+
+- [ ] `Plotly.validate` returns no errors for any figure.
+- [ ] Each changed plot matches its old screenshot, apart from the defaults in step 5 that the app accepted.
+- [ ] After many fast-path updates, the plot matches a fresh `Plotly.newPlot` of the same final data.
+- [ ] Hover, zoom, pan, double-click, legend clicks and `Plotly.toImage` work on each changed plot.
+- [ ] The frame loop makes no `Plotly.react`, `Plotly.restyle` or `Plotly.extendTraces` calls.
+- [ ] The frame times are close to the reference numbers.
+
+## Rules for Claude during an upgrade
+
+- Do steps 2 to 5 before step 6. Keep each step in its own commit.
+- Change the trace type and the update calls only. Do not restyle a plot in the same change.
+- Run `Plotly.validate` again after each step.
+- Report every default from step 5 that changes what the user sees, and ask before keeping or reverting it.
+- Report each update call that falls back to the full pipeline, and why.
+- Report every item from "Known differences from the SVG traces" that affects the app.
+- Never state that a plot matches or that a frame time improved unless you measured it.
