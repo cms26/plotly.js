@@ -62,7 +62,20 @@ To put time on the x axis, keep one spectrum per `z` row and set `transpose: tru
 
 ### Whole matrix per frame
 
-Use `Plotly.updateCanvas(gd, {z: [newZ]}, {}, [0])`. It recalculates that trace only and colors the whole texture. That takes milliseconds for a 1000 × 1000 matrix. Use `extendCanvas` when the data arrives as rows.
+Use `Plotly.updateCanvas(gd, {z: [newZ]}, {}, [0])`. It skips heatmap calc. It writes the new values into the texture, updates the cell edges, and repaints. A 1024 × 1500 matrix takes about 25 ms, against about 100 ms with `Plotly.react`. Use `extendCanvas` when the data arrives as rows.
+
+### dB range and colormap controls
+
+Send color changes to `Plotly.updateCanvas`, not `Plotly.restyle`:
+
+```js
+Plotly.updateCanvas(gd, { zmin: [-110], zmax: [-30] }, {}, [0]);
+Plotly.updateCanvas(gd, { colorscale: ['Jet'] }, {}, [0]);
+```
+
+The keys are `zmin`, `zmax`, `zmid`, `zauto`, `colorscale` and `reversescale`. Wrap each value in a list with one value per trace, as `Plotly.restyle` does. One colorscale array, such as `[[0, 'black'], [1, 'red']]`, applies to every trace. Setting `zmin` or `zmax` turns `zauto` off, and setting `colorscale` turns `autocolorscale` off, as `Plotly.restyle` does.
+
+Plotly keeps every cell value in a `Float32Array` next to the texture. A color change recolors from those values and redraws the colorbar. Nothing else changes. On a 1024 × 1500 spectrogram, a dB range change takes about 26 ms and a colormap change about 14 ms, against about 55 ms with `Plotly.restyle`. That is fast enough for a slider. Do not mix color keys with data keys in one call, because the mixed call goes to `Plotly.update`.
 
 ### What takes the fast path
 
@@ -75,6 +88,8 @@ Use `Plotly.updateCanvas(gd, {z: [newZ]}, {}, [0])`. It recalculates that trace 
 | a trace on a shared `coloraxis` | no |
 | `maxPoints` that is not positive | no |
 | `updateCanvas` with `x`, `y`, `z` or other data arrays | yes |
+| `updateCanvas` with color keys only (`zmin`, `zmax`, `zmid`, `zauto`, `colorscale`, `reversescale`) | yes |
+| `updateCanvas` that mixes color keys with other keys | no |
 
 If any part of an update cannot take the fast path, the call hands the whole update to `Plotly.extendTraces` or `Plotly.update`. The result is still correct, only slower.
 
@@ -82,6 +97,17 @@ If any part of an update cannot take the fast path, the call hands the whole upd
 
 - **Fixed `zmin` and `zmax`.** This is the fastest choice. New rows are colored, and nothing else changes.
 - **`zauto`.** Plotly keeps the z range of each row, so the range is cheap to update. When a row changes the range, plotly colors the whole texture again and redraws the colorbar. With noisy data that can happen often. Prefer fixed ranges for live data.
+
+## Hover while streaming
+
+Hover reads the hovered cell straight from the `z` rows of the trace. It does not rebuild plotly's copy of `z` after each frame. A hover right after an append takes about 2 ms on a 1024 × 1500 spectrogram, against about 55 ms when plotly rebuilds that copy.
+
+## Spectrogram setup
+
+- Put time on x: one spectrum per `z` row, with `transpose: true`.
+- Prefer `x0` and `dx` to a growing `x` array. The newest frame then lands at the same place, so the time axis does not redraw. A frame costs about 0.7 ms, against about 3.6 ms with a scrolling time axis.
+- Fix `zmin` and `zmax` to the dB range, and give users `updateCanvas` color controls.
+- If spectra arrive faster than the display refreshes, collect them and send one `extendCanvas` call per animation frame.
 
 ## Axis ranges
 

@@ -48,6 +48,11 @@ export interface HeatmapTexture {
     lut: Uint32Array;
     zmin: number;
     zmax: number;
+    /**
+     * The z value of each texel, NaN for empty cells, in texture row order.
+     * Recoloring reads it, so it skips the per-cell number cleaning.
+     */
+    values: Float32Array;
     /** The min and max z of each logical row, kept for zauto with user rows. */
     rowMin: number[];
     rowMax: number[];
@@ -81,6 +86,28 @@ function makeLut(trace: any): { lut: Uint32Array; zmin: number; zmax: number } {
     return { lut, zmin, zmax };
 }
 
+/**
+ * Color stored values into packed pixels. NaN values stay transparent. Kept
+ * as a small monomorphic loop, because it runs over every cell.
+ */
+function colorValues(values: Float32Array, pixels: Uint32Array, lut: Uint32Array, zmin: number, zmax: number): void {
+    const scale = (LUT_SIZE - 1) / (zmax - zmin || 1);
+    // f = (v - zmin) * scale + 0.5, so truncating f rounds to the nearest color
+    const offset = 0.5 - zmin * scale;
+    const last = LUT_SIZE - 1;
+    const n = Math.min(values.length, pixels.length);
+    for (let i = 0; i < n; i++) {
+        const f = values[i] * scale + offset;
+        // NaN fails both tests and leaves the pixel transparent
+        if (f < last) {
+            if (f > 0) pixels[i] = lut[f | 0];
+            else if (f <= 0) pixels[i] = lut[0];
+        } else if (f >= last) {
+            pixels[i] = lut[last];
+        }
+    }
+}
+
 function toNumber(v: unknown): number {
     if (typeof v === 'number') return v;
     const n = Lib.cleanNumber(v);
@@ -106,9 +133,11 @@ function writeRows(state: HeatmapTexture, source: any[], from: number, count: nu
     if (count <= 0 || state.width <= 0) return;
 
     const width = state.width;
+    const values = state.values;
     const lut = state.lut;
-    const zmin = state.zmin;
     const scale = (LUT_SIZE - 1) / (state.zmax - state.zmin || 1);
+    // f = (v - zmin) * scale + 0.5, so truncating f rounds to the nearest color
+    const offset0 = 0.5 - state.zmin * scale;
     const last = LUT_SIZE - 1;
 
     let done = 0;
@@ -121,15 +150,16 @@ function writeRows(state: HeatmapTexture, source: any[], from: number, count: nu
         for (let r = 0; r < chunk; r++) {
             const row = source[from + done + r];
             const offset = r * width;
+            const valueOffset = (texRow + r) * width;
+            values.fill(NaN, valueOffset, valueOffset + width);
             if (!row) continue;
             const len = Math.min(row.length, width);
             for (let c = 0; c < len; c++) {
                 const v = toNumber(row[c]);
                 if (v !== v) continue; // NaN: an empty cell stays transparent
-                let idx = Math.round((v - zmin) * scale);
-                if (idx < 0) idx = 0;
-                else if (idx > last) idx = last;
-                pixels[offset + c] = lut[idx];
+                values[valueOffset + c] = v;
+                const f = v * scale + offset0;
+                pixels[offset + c] = lut[f <= 0 ? 0 : f < last ? f | 0 : last];
             }
         }
 
@@ -194,11 +224,13 @@ export function rebuildTexture(trace: any, cd0: any, xa: any, ya: any, capacity?
         lut: lutInfo.lut,
         zmin: lutInfo.zmin,
         zmax: lutInfo.zmax,
+        values: prev && prev.values.length === cap * width ? prev.values : new Float32Array(cap * Math.max(1, width)),
         rowMin: [],
         rowMax: [],
         scratch: prev && prev.scratch
     };
 
+    state.values.fill(NaN);
     writeRows(state, source, 0, rows, 0);
 
     if (userRows) {
@@ -224,7 +256,9 @@ export function getTexture(trace: any, cd0: any, xa: any, ya: any): HeatmapTextu
 }
 
 /**
- * Recolor every row of a texture, after a zmin or zmax change.
+ * Recolor every row of a texture, after a change of zmin, zmax or the
+ * colorscale. Reads the stored values, so it does not clean the z data
+ * again, and writes the whole texture in one putImageData.
  */
 export function recolorTexture(trace: any, state: HeatmapTexture): void {
     const lutInfo = makeLut(trace);
@@ -232,9 +266,12 @@ export function recolorTexture(trace: any, state: HeatmapTexture): void {
     state.zmin = lutInfo.zmin;
     state.zmax = lutInfo.zmax;
     state.lutKey = lutKeyOf(trace);
-    state.ctx.clearRect(0, 0, state.canvas.width, state.canvas.height);
-    const source: any[] = state.userRows ? trace.z : state.cd0.z;
-    writeRows(state, source, 0, state.rows, 0);
+    if (!state.width) return;
+
+    const image = state.ctx.createImageData(state.width, state.capacity);
+    const pixels = new Uint32Array(image.data.buffer);
+    colorValues(state.values, pixels, state.lut, state.zmin, state.zmax);
+    state.ctx.putImageData(image, 0, 0);
 }
 
 /**
@@ -297,6 +334,49 @@ export function refreshCalcdata(cd0: any, xa: any, ya: any): void {
     cd0.text = trace._text || trace.text;
     cd0.hovertext = trace._hovertext || trace.hovertext;
     cd0._canvasZStale = false;
+}
+
+/**
+ * Make a read-only stand-in for `cd0.z` that reads the user z rows. Hover
+ * reads one cell, so it does not need `cd0.z` rebuilt after each append.
+ * Rows are along y, as in `cd0.z`, also for transposed traces.
+ *
+ * @param trace - the full trace
+ * @param state - the texture of the trace, with user rows
+ * @returns an object that answers `z.length`, `z[ny].length` and `z[ny][nx]`
+ */
+export function makeZView(trace: any, state: HeatmapTexture): any {
+    const userZ: any[] = trace.z;
+    const transposed = state.transposed;
+    const yRows = transposed ? state.width : userZ.length;
+    const xCols = transposed ? userZ.length : state.width;
+
+    const cell = (ny: number, nx: number): number | undefined => {
+        const r = transposed ? nx : ny;
+        const c = transposed ? ny : nx;
+        const row = userZ[r];
+        if (!row || c < 0 || c >= row.length) return undefined;
+        const v = toNumber(row[c]);
+        return v === v ? v : undefined;
+    };
+
+    const index = (p: string | symbol): number => (typeof p === 'string' && /^\d+$/.test(p) ? +p : -1);
+
+    return new Proxy([] as any[], {
+        get(target, p) {
+            if (p === 'length') return yRows;
+            const ny = index(p);
+            if (ny < 0) return (target as any)[p];
+            if (ny >= yRows) return undefined;
+            return new Proxy([] as any[], {
+                get(rowTarget, q) {
+                    if (q === 'length') return xCols;
+                    const nx = index(q);
+                    return nx < 0 ? (rowTarget as any)[q] : cell(ny, nx);
+                }
+            });
+        }
+    });
 }
 
 function isUniform(px: number[]): boolean {

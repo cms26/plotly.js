@@ -639,6 +639,131 @@ describe('heatmapcanvas fast paths', () => {
         expect(dataPixel(gd, 0, 0)).toEqual([255, 255, 255, 255]);
     });
 
+    // plots `trace`, applies `update` with updateCanvas, and compares with a fresh plot of `expected`
+    async function compareUpdate(trace, update, expected) {
+        await Plotly.newPlot(gd, [Lib.extendFlat({ type: 'heatmapcanvas' }, Lib.extendDeep({}, trace))], layout());
+        canvasLayer.flush(gd);
+        const fallbacks = spyFallback('update');
+        await Plotly.updateCanvas(gd, update, {}, [0]);
+        const fast = canvasPixels(gd).data.slice();
+        const full = { zmin: gd._fullData[0].zmin, zmax: gd._fullData[0].zmax, zauto: gd._fullData[0].zauto };
+        const usedFallback = fallbacks();
+
+        Plotly.purge(gd);
+        await Plotly.newPlot(
+            gd,
+            [Lib.extendFlat({ type: 'heatmapcanvas' }, Lib.extendDeep({}, trace), expected)],
+            layout()
+        );
+        const fresh = canvasPixels(gd).data;
+        let diffs = 0;
+        for (let i = 0; i < fresh.length; i += 4) {
+            if (
+                Math.abs(fresh[i] - fast[i]) +
+                    Math.abs(fresh[i + 1] - fast[i + 1]) +
+                    Math.abs(fresh[i + 2] - fast[i + 2]) >
+                12
+            ) {
+                diffs++;
+            }
+        }
+        return { diffs, usedFallback, full };
+    }
+
+    it('changes the color range without the full pipeline', async () => {
+        const res = await compareUpdate({ z: grid(20, 30, wave) }, { zmin: [-5], zmax: [5] }, { zmin: -5, zmax: 5 });
+        expect(res.usedFallback).toBe(0);
+        expect(res.diffs).toBe(0);
+        expect(res.full).toEqual({ zmin: -5, zmax: 5, zauto: false });
+    });
+
+    it('changes the colorscale and reversescale without the full pipeline', async () => {
+        const res = await compareUpdate(
+            { z: grid(20, 30, wave), zmin: -10, zmax: 10 },
+            { colorscale: ['Jet'], reversescale: [true] },
+            { colorscale: 'Jet', reversescale: true }
+        );
+        expect(res.usedFallback).toBe(0);
+        expect(res.diffs).toBe(0);
+    });
+
+    it('takes one colorscale array for every trace', async () => {
+        const scale = [
+            [0, 'black'],
+            [1, 'red']
+        ];
+        const res = await compareUpdate({ z: grid(10, 10, wave) }, { colorscale: scale }, { colorscale: scale });
+        expect(res.usedFallback).toBe(0);
+        expect(res.diffs).toBe(0);
+    });
+
+    it('turns zauto back on from the stored row ranges', async () => {
+        const res = await compareUpdate(
+            { z: grid(20, 30, wave), zmin: -1, zmax: 1 },
+            { zauto: [true] },
+            { zauto: true, zmin: undefined, zmax: undefined }
+        );
+        expect(res.usedFallback).toBe(0);
+        expect(res.diffs).toBe(0);
+    });
+
+    it('redraws the colorbar after a color change', async () => {
+        await Plotly.newPlot(gd, [{ type: 'heatmapcanvas', z: [[0, 10]] }], layout());
+        const ticks = () => Array.from(gd.querySelectorAll('.colorbar .cbaxis text')).map((t) => t.textContent);
+        const before = ticks();
+        await Plotly.updateCanvas(gd, { zmin: [-1000], zmax: [1000] });
+        expect(ticks()).not.toEqual(before);
+    });
+
+    it('hands color changes on other trace types to Plotly.update', async () => {
+        await Plotly.newPlot(
+            gd,
+            [
+                { type: 'heatmap', z: [[1, 2]] },
+                { type: 'scattercanvas', y: [1] }
+            ],
+            layout()
+        );
+        const fallbacks = spyFallback('update');
+        await Plotly.updateCanvas(gd, { zmin: [0] }, {}, [0]);
+        expect(fallbacks()).toBe(1);
+        expect(gd._fullData[0].zmin).toBe(0);
+    });
+
+    it('replaces z without heatmap calc', async () => {
+        await Plotly.newPlot(gd, [{ type: 'heatmapcanvas', z: grid(20, 30, wave) }], layout());
+        canvasLayer.flush(gd);
+        const calcSpy = spyOn(gd._fullData[0]._module, 'calc').and.callThrough();
+        await Plotly.updateCanvas(gd, { z: [grid(20, 30, (i, j) => wave(i + 3, j))] }, {}, [0]);
+        expect(calcSpy).not.toHaveBeenCalled();
+    });
+
+    it('replaces z with a new range and matches a fresh plot', async () => {
+        const z2 = grid(20, 30, (i, j) => wave(i + 3, j - 2) * 1.5);
+        const res = await compareUpdate({ z: grid(20, 30, wave) }, { z: [z2] }, { z: z2 });
+        expect(res.usedFallback).toBe(0);
+        expect(res.diffs).toBe(0);
+    });
+
+    it('replaces z with a new shape and autoranges', async () => {
+        const z2 = grid(40, 15, wave);
+        const res = await compareUpdate({ z: grid(20, 30, wave) }, { z: [z2] }, { z: z2 });
+        expect(res.diffs).toBe(0);
+        expect(gd._fullLayout.yaxis.range[1]).toBeCloseTo(39.5, 3);
+    });
+
+    it('hovers on appended rows without rebuilding cd0.z', async () => {
+        await Plotly.newPlot(gd, [{ type: 'heatmapcanvas', z: grid(5, 4, wave), transpose: true }], layout());
+        canvasLayer.flush(gd);
+        await Plotly.extendCanvas(gd, { z: [[[1, 2, 3, 42]]] }, [0]);
+
+        const cd0 = gd.calcdata[0][0];
+        Plotly.Fx.hover(gd, { xval: 5, yval: 3 }, 'xy');
+
+        expect(gd._hoverdata[0].z).toBe(42);
+        expect(cd0._canvasZStale).toBe(true);
+    });
+
     it('hands traces on a shared color axis to Plotly.extendTraces', async () => {
         await Plotly.newPlot(gd, [{ type: 'heatmapcanvas', z: [[1, 2]], y: [0], coloraxis: 'coloraxis' }], layout());
         const fallbacks = spyFallback('extendTraces');

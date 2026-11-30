@@ -8,6 +8,9 @@ import * as canvasLayer from '../plots/cartesian/canvas_layer';
 import handleXYDefaults from '../traces/scatter/xy_defaults';
 import handleXYZDefaults from '../traces/heatmap/xyz_defaults';
 import Colorscale from '../components/colorscale';
+import colorscaleCalc from '../components/colorscale/calc';
+import updateEdges from './canvas_heatmap_edges';
+import { rebuildTexture, recolorTexture, textureRange } from '../plots/cartesian/canvas_layer/draw_heatmap';
 import { BADNUM } from '../constants/numerical';
 import type { GraphDiv } from '../types/core/graph-div.internal';
 import type { CalcData } from '../types/core/data.internal';
@@ -24,7 +27,25 @@ type LayoutArrayKey = 'shapes' | 'annotations';
 interface TracePlan {
     index: number;
     changes: { key: string; value: unknown }[];
+    /**
+     * True for a heatmap whose new z can go straight into its texture,
+     * without heatmap calc.
+     */
+    heatmapRows?: boolean;
 }
+
+/** The heatmap keys that the z fast path takes: z and arrays shaped like z. */
+const HEATMAP_ROW_KEYS: Record<string, true> = { z: true, text: true, hovertext: true, customdata: true };
+
+/** The trace keys that only change the colors of a heatmap. */
+const COLOR_KEYS: Record<string, true> = {
+    zmin: true,
+    zmax: true,
+    zmid: true,
+    zauto: true,
+    colorscale: true,
+    reversescale: true
+};
 
 const LAYOUT_ARRAYS: LayoutArrayKey[] = ['shapes', 'annotations'];
 
@@ -90,9 +111,114 @@ function planTraceUpdate(gd: GraphDiv, traceUpdate: Record<string, any>, traces:
 
             changes.push({ key, value });
         }
-        plan.push({ index, changes });
+        plan.push({ index, changes, heatmapRows: canReplaceRows(gd, fullTrace, changes) });
     }
     return plan;
+}
+
+/**
+ * Tell if new heatmap data can go straight into the texture: the trace
+ * keeps its user rows in the texture, and the update holds z-shaped
+ * arrays only.
+ */
+function canReplaceRows(gd: GraphDiv, fullTrace: any, changes: TracePlan['changes']): boolean {
+    if (!isHeatmapTrace(fullTrace)) return false;
+    const state = fullTrace._canvasHeatmap;
+    const cd = (gd.calcdata as any)[fullTrace.index];
+    if (!state || !state.userRows || !cd || state.cd0 !== cd[0]) return false;
+    for (let k = 0; k < changes.length; k++) {
+        if (!HEATMAP_ROW_KEYS[changes[k].key]) return false;
+        if (changes[k].key === 'z' && Lib.isArray1D(changes[k].value)) return false;
+    }
+    return true;
+}
+
+/**
+ * Put new z rows into the texture of a heatmap, without heatmap calc:
+ * cell edges, autorange extremes, texture, and zauto from the row ranges.
+ */
+function replaceRows(gd: GraphDiv, trace: any): void {
+    const cd0 = (gd.calcdata as any)[trace.index][0];
+    const xa = Axes.getFromId(gd, trace.xaxis);
+    const ya = Axes.getFromId(gd, trace.yaxis);
+    const rows = trace.z.length;
+    const width = Lib.maxRowLength(trace.z);
+
+    trace._extremes = {};
+    updateEdges(trace, cd0, 'x', trace.transpose ? rows : width, xa);
+    updateEdges(trace, cd0, 'y', trace.transpose ? width : rows, ya);
+    cd0._canvasZStale = true;
+
+    const capacity = Math.max(rows, trace._canvasHeatmap.capacity);
+    const state = rebuildTexture(trace, cd0, xa, ya, capacity);
+
+    if (colorscale.extractOpts(trace).auto === false) return;
+    const range = textureRange(state);
+    if (!isFinite(range[0]) || !isFinite(range[1])) return;
+    const before = colorRange(trace);
+    colorscaleCalc(gd, trace, { vals: [range], cLetter: 'z' });
+    if (colorRange(trace) !== before) recolorTexture(trace, state);
+}
+
+/** The value of a restyle-style update for the n-th trace. */
+function pick(value: any, key: string, n: number): any {
+    if (!Array.isArray(value)) return value;
+    // one colorscale as [[0, color], [1, color]] applies to every trace
+    if (key === 'colorscale' && Array.isArray(value[0]) && !Array.isArray(value[0][0])) return value;
+    return value[n % value.length];
+}
+
+/**
+ * Change the color range or colorscale of canvas heatmaps: recolor their
+ * textures from the stored values, redraw the colorbars, and repaint.
+ *
+ * @returns false if a trace needs the full pipeline instead
+ */
+function updateColors(gd: GraphDiv, traceUpdate: Record<string, any>, indices: number[]): boolean {
+    const keys = Object.keys(traceUpdate);
+    const calcdata: any[] = gd.calcdata || [];
+    const traces: any[] = [];
+
+    for (let n = 0; n < indices.length; n++) {
+        const trace = getCanvasTrace(gd, indices[n]);
+        if (!trace || !isHeatmapTrace(trace)) return false;
+        const state = trace._canvasHeatmap;
+        if (!state || !calcdata[trace.index] || state.cd0 !== calcdata[trace.index][0]) return false;
+        // zauto needs the data range, which only the user rows keep
+        const auto = 'zauto' in traceUpdate ? pick(traceUpdate.zauto, 'zauto', n) : trace.zauto;
+        if (auto !== false && !('zmin' in traceUpdate && 'zmax' in traceUpdate) && !state.userRows) return false;
+        traces.push(trace);
+    }
+
+    for (let n = 0; n < traces.length; n++) {
+        const trace = traces[n];
+        const traceIn = trace._input;
+        const state = trace._canvasHeatmap;
+
+        for (let k = 0; k < keys.length; k++) {
+            const key = keys[k];
+            const value = pick(traceUpdate[key], key, n);
+            traceIn[key] = value;
+            if (key === 'colorscale') {
+                const out: any = {};
+                Lib.coerce(traceIn, out, trace._module.attributes, 'colorscale');
+                trace.colorscale = out.colorscale;
+            } else {
+                trace[key] = value;
+            }
+        }
+
+        // the edits that restyle implies
+        if (('zmin' in traceUpdate || 'zmax' in traceUpdate) && !('zauto' in traceUpdate)) {
+            traceIn.zauto = trace.zauto = false;
+        }
+        if ('colorscale' in traceUpdate) traceIn.autocolorscale = trace.autocolorscale = false;
+
+        const range = state.userRows ? textureRange(state) : [state.zmin, state.zmax];
+        colorscaleCalc(gd, trace, { vals: [range], cLetter: 'z' });
+        recolorTexture(trace, state);
+    }
+    return true;
 }
 
 function planLayoutUpdate(layoutUpdate: Record<string, any>): LayoutArrayKey[] | null {
@@ -183,6 +309,12 @@ function recalcTraces(gd: GraphDiv, plan: TracePlan[]): boolean {
         const trace = fullData[index];
         const rangeBefore = colorRange(trace);
 
+        if (plan[n].heatmapRows) {
+            replaceRows(gd, trace);
+            if (colorRange(trace) !== rangeBefore) colorsChanged = true;
+            continue;
+        }
+
         trace._extremes = {};
         let cd: CalcData[] = trace._module.calc(gd, trace);
         if (!Array.isArray(cd) || !cd[0]) cd = [{ x: BADNUM, y: BADNUM }];
@@ -193,7 +325,8 @@ function recalcTraces(gd: GraphDiv, plan: TracePlan[]): boolean {
         if (colorRange(trace) !== rangeBefore) colorsChanged = true;
     }
 
-    if (!updated.length) return false;
+    // heatmaps on the z fast path need no error bar or hover calc
+    if (!updated.length) return colorsChanged;
 
     // error bars add to trace._extremes, so give them the updated traces only
     Registry.getComponentMethod('errorbars', 'calc')({ calcdata: updated, _fullLayout: gd._fullLayout });
@@ -230,6 +363,11 @@ export function updateRanges(gd: GraphDiv): void {
  * pipeline: no defaults for the whole figure, no calc of other traces,
  * no SVG redraw. Axes redraw only when autorange changes their range.
  *
+ * For canvas heatmaps it also takes color changes only (`zmin`, `zmax`,
+ * `zmid`, `zauto`, `colorscale`, `reversescale`): it recolors the stored
+ * values and redraws the colorbar. New `z` arrays go straight into the
+ * texture, without heatmap calc.
+ *
  * The arguments follow `Plotly.update`. If the update holds anything the
  * fast path cannot apply, the call hands the whole update to
  * `Plotly.update`.
@@ -263,6 +401,15 @@ export default function updateCanvas(
     if (traces === undefined || traces === null) indices = Array.from({ length: nTraces }, (_, i) => i);
     else indices = Array.isArray(traces) ? traces : [traces];
     indices = indices.map((i) => (i < 0 ? nTraces + i : i));
+
+    // color-only updates recolor the heatmap textures and touch nothing else
+    const traceKeys = Object.keys(traceObj);
+    if (traceKeys.length && traceKeys.every((k) => COLOR_KEYS[k]) && !Object.keys(layoutObj).length) {
+        if (!updateColors(gd, traceObj, indices)) return fallback();
+        Registry.getComponentMethod('colorbar', 'draw')(gd);
+        canvasLayer.repaint(gd);
+        return Promise.resolve(gd);
+    }
 
     const plan = planTraceUpdate(gd, traceObj, indices);
     const layoutKeys = planLayoutUpdate(layoutObj);

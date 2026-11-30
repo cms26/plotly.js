@@ -5,7 +5,7 @@ import PlotSchema from './plot_schema';
 import helpers from './helpers';
 import Colorscale from '../components/colorscale';
 import colorscaleCalc from '../components/colorscale/calc';
-import makeBoundArray from '../traces/heatmap/make_bound_array';
+import updateEdges from './canvas_heatmap_edges';
 import * as canvasLayer from '../plots/cartesian/canvas_layer';
 import {
     getTexture,
@@ -137,16 +137,7 @@ function applyHeatmap(gd: GraphDiv, plan: HeatmapPlan): boolean {
     const drop = oldRows + newRows.length - kept;
 
     // row edges and autorange extremes
-    let rowIn: any = '';
-    if (Lib.isArrayOrTypedArray(trace[rowKey]) && trace[rowKey + 'type'] !== 'scaled') {
-        rowIn = rowAx.makeCalcdata(trace, rowKey);
-        trace['_' + rowKey] = rowIn;
-    }
-    const edges = makeBoundArray(trace, rowIn, trace[rowKey + '0'], trace['d' + rowKey], kept, rowAx);
-    cd0[rowKey] = edges;
-    if (rowIn && rowIn.length === edges.length - 1) cd0[rowKey + 'Center'] = rowIn;
-    else delete cd0[rowKey + 'Center'];
-    trace._extremes[rowAx._id] = Axes.findExtremes(rowAx, edges);
+    updateEdges(trace, cd0, rowKey, kept, rowAx);
     cd0._canvasZStale = true;
 
     // the texture: new rows only, unless it must grow or the data changed shape
