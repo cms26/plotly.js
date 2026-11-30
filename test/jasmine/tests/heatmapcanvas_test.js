@@ -601,6 +601,22 @@ describe('heatmapcanvas fast paths', () => {
         expect(gd._fullData[0]._canvasHeatmap.width).toBe(3);
     });
 
+    it('grows the texture in steps when maxPoints rises on each call', async () => {
+        // a time window at a rising row rate: maxPoints grows by one per row
+        await Plotly.newPlot(gd, [{ type: 'heatmapcanvas', z: [[1, 2]], y: [0], zmin: 0, zmax: 10 }], layout());
+        canvasLayer.flush(gd);
+        const textures = new Set();
+        for (let i = 1; i <= 60; i++) {
+            await Plotly.extendCanvas(gd, { z: [[[i % 10, 1]]], y: [[i]] }, [0], i + 1);
+            textures.add(gd._fullData[0]._canvasHeatmap.canvas.height);
+        }
+        expect(gd.data[0].z.length).toBe(61);
+        expect(textures.size).toBeLessThan(10);
+        const texture = gd._fullData[0]._canvasHeatmap;
+        expect(texture.rows).toBe(61);
+        expect(texture.capacity).toBeLessThan(2 * 61);
+    });
+
     it('replaces the whole z with Plotly.updateCanvas', async () => {
         await Plotly.newPlot(
             gd,

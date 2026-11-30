@@ -141,9 +141,13 @@ function applyHeatmap(gd: GraphDiv, plan: HeatmapPlan): boolean {
     cd0._canvasZStale = true;
 
     // the texture: new rows only, unless it must grow or the data changed shape
+    const oldCapacity = state.capacity;
     const appended = newRows.length < kept && appendRows(state, newRows, drop);
     if (!appended) {
-        rebuildTexture(trace, cd0, xa, ya, plan.max || kept * 2);
+        // grow by half at least, so that a maxPoints that rises a little on
+        // each call, as with a time window, does not rebuild on each call
+        const grown = kept > oldCapacity ? Math.ceil(oldCapacity * 1.5) : 0;
+        rebuildTexture(trace, cd0, xa, ya, Math.max(plan.max || kept * 2, grown));
     }
     const tex = trace._canvasHeatmap;
 

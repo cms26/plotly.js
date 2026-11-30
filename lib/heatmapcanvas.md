@@ -58,6 +58,9 @@ The arguments follow `Plotly.extendTraces(gd, update, indices, maxPoints)`:
 
 To put time on the x axis, keep one spectrum per `z` row and set `transpose: true`. Then send `x` with the rows.
 
+- For a time axis, keep a time window, not a row count. Pass the number of rows in the window as `maxPoints` on each call. Then the waterfall scrolls at the same speed at any row rate. The texture grows in steps, so a `maxPoints` that changes on each call is cheap.
+- Labels on the waterfall in data coordinates: use line shapes with `label`, not annotations. Annotations pad the autorange by their text size, so the time axis wobbles when they enter or leave.
+
 **Allocate a new array for each row.** The trace keeps a reference to every row. If the app reuses one buffer, every row points at the latest data. The screen looks right until a recolor or a hover, then it shows wrong values.
 
 ### A spectrum line and a waterfall in one frame

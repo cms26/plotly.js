@@ -222,6 +222,8 @@ function onSpectrum(spectrum) {
 - Prefer `x0` and `dx` to a growing `x` array. Then the time axis does not redraw each frame.
 - Set `zmin` and `zmax` to the dB range. With `zauto`, a range change recolors the whole matrix.
 - If spectra arrive faster than the display refreshes, collect them. Send one `extendCanvas` call per animation frame.
+- For a time axis, keep a time window, not a row count. Pass the number of rows in the window as `maxPoints` on each call. Then the waterfall scrolls at the same speed at any row rate. The texture grows in steps, so a `maxPoints` that changes on each call is cheap.
+- Labels on the waterfall in data coordinates: use line shapes with `label`, not annotations. Annotations pad the autorange by their text size, so the time axis wobbles when they enter or leave.
 
 ### Reference numbers
 
