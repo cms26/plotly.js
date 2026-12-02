@@ -3838,6 +3838,7 @@ axes.drawLabels = function(gd, ax, opts) {
     }
 
     function positionLabels(s, angle) {
+        var hasTextLabel = false;
         s.each(function(d) {
             var thisLabel = d3.select(this);
             var mathjaxGroup = thisLabel.select('.text-math-group');
@@ -3866,16 +3867,19 @@ axes.drawLabels = function(gd, ax, opts) {
                 });
 
                 thisText.style('display', null); // visible
-
-                if(ax._adjustTickLabelsOverflow) {
-                    ax._adjustTickLabelsOverflow();
-                }
+                hasTextLabel = true;
             } else {
                 var mjWidth = Drawing.bBox(mathjaxGroup.node()).width;
                 var mjShift = mjWidth * {end: -0.5, start: 0.5}[anchor];
                 mathjaxGroup.attr('transform', transform + strTranslate(mjShift, 0));
             }
         });
+
+        // This checks every label of the axis, so run it once after the
+        // labels are placed, not once for each label.
+        if(hasTextLabel && ax._adjustTickLabelsOverflow) {
+            ax._adjustTickLabelsOverflow();
+        }
     }
 
     ax._adjustTickLabelsOverflow = function() {

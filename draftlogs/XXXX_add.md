@@ -8,3 +8,4 @@
 - Autorange from the new annotations after `Plotly.updateCanvas`, not from the old annotations at the same index [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Grow the `heatmapcanvas` texture in steps in `Plotly.extendCanvas`, so a `maxPoints` that rises on each call does not rebuild it on each call [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Run autorange and the axis redraw once per `Plotly.batchCanvas` call [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
+- Keep the full items of shapes and annotations that do not change in `Plotly.updateCanvas`, draw uneven `heatmapcanvas` rows as runs, and convert only the new points of a lines-only `scattercanvas` window [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]

@@ -21,6 +21,10 @@ These changes are on the cms26 fork only. At a release, the build generates this
 - `Plotly.batchCanvas(gd, fn)`: one canvas paint for all fast-path calls in `fn`.
 
 ### Performance
+- `Plotly.updateCanvas` keeps the full item of a shape or annotation that equals the old item at the same index, and skips its defaults.
+- `heatmapcanvas` draws rows with uneven edges, as from a time axis with jitter, as a few runs, not one `drawImage` for each row.
+- Lines-only `scattercanvas` traces convert only the new points of a sliding window, as after `Plotly.extendCanvas` on a date axis.
+- Axes check the tick label overflow once after they place the labels. Before, they checked every label once for each label.
 - `Plotly.batchCanvas` runs autorange and the axis redraw once, at the end of the batch. Before, each fast-path call in the batch ran them.
 - `Drawing.bBox` shifts the cached box of a label whose transform is a translate only. Tick labels on a scrolling axis no longer get cloned and measured on each frame. This also helps SVG plots on pan and zoom.
 - Dense `scattercanvas` lines (more than 2 points per pixel column, x in order) draw the first, last, lowest and highest point of each column.

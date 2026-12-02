@@ -225,6 +225,22 @@ function onSpectrum(spectrum) {
 - For a time axis, keep a time window, not a row count. Pass the number of rows in the window as `maxPoints` on each call. Then the waterfall scrolls at the same speed at any row rate. The texture grows in steps, so a `maxPoints` that changes on each call is cheap.
 - Labels on the waterfall in data coordinates: use line shapes with `label`, not annotations. Annotations pad the autorange by their text size, so the time axis wobbles when they enter or leave.
 
+### App-side tips for the frame loop
+
+These need no change to the fork. Each one was measured in the demo spectrum analyzer.
+
+- **Send one `batchCanvas` call per display frame.** If data arrives faster, keep the latest spectrum and merge the waterfall rows (next item). Send them from `requestAnimationFrame`.
+- **Cap the waterfall rows at a few per pixel.** A 330-pixel waterfall cannot show 7,200 rows. Keep about 1,200 rows: merge the spectra that arrive within one row interval into one row, with the peak of each bin. A 120 s window at 60 frames per second then needs 1,200 rows, not 7,200, and the texture stays small.
+- **Keep a time window, not a row count** (see "Spectrogram and waterfall setup").
+- **Put the shapes and annotations that do not change first in their arrays.** `updateCanvas` keeps the full item of an item equal to the old item at the same index, and skips its defaults (about 55 µs for each item). An item that moves to a new index gets new defaults. So a list of events that grows at the front makes every later item new.
+- **Send fewer shapes and annotations per frame.** Each changed item costs its defaults, and each annotation costs a text layout. Update markers that move only when their value changes.
+- **Use line shapes with `label` for labels in data coordinates on a scrolling axis.** Annotations pad the autorange by their text size.
+- **Use `fixedrange` to limit zoom to one direction.** A drag on a subplot with a fixed y axis zooms in x only. Axes in one `matches` or `scaleanchor` group share `fixedrange`, so give a subplot its own axis if only it must be fixed.
+- **Send typed arrays, and a new array for each spectrum.** The waterfall keeps a reference to every row.
+- **Do not read layout in the frame loop**, such as `getBoundingClientRect` or `offsetWidth`. It forces the browser to lay out the page in the middle of the frame.
+- **Stop the updates while the tab is hidden** (`document.hidden`). The browser throttles timers in a hidden tab, but each update that runs still costs a frame.
+- Settings that did not help: `ticklabeloverflow: 'allow'` on the time axes made no measurable change.
+
 ### Reference numbers
 
 Measured in headless Chrome. Use them to check that the fast paths are in use, not as targets.
@@ -246,7 +262,15 @@ Spectrum line plus a 600-row waterfall in one figure, one spectrum per frame, in
 | 8,192 | 5.8–16 ms | 3.3 ms | 1.4 ms |
 | 32,768 | 13–24 ms | 8.9 ms | 4.7 ms |
 
-The demo spectrum analyzer: spectrum, max hold, a 1,200-row waterfall with a time axis, a channel-power strip, about 30 shapes and 10 annotations, one `batchCanvas` call per frame. Plotly time per frame: about 8 ms before the batched autorange and the tick label cache, about 6.5 ms after. About 2 ms of that goes to layout defaults for the shapes and annotations (about 55 µs for each item), 2 ms to the axis redraw, and 3 ms to the repaint.
+The demo spectrum analyzer: spectrum, max hold, a waterfall of up to 1,200 rows with a time axis, a channel-power strip, about 30 shapes and 10 annotations, one `batchCanvas` call per frame. Plotly time per frame, median:
+
+| Fork version | 60 frames per second | One frame per 250 ms |
+|---|---|---|
+| before the changes of December 2026 | 8.0 ms | 8.2 ms |
+| batched autorange, translate-only tick label boxes | 6.0 ms | 6.5 ms |
+| reused shapes and annotations, row runs, coordinate cache, tick label overflow check once per axis | 3.5 ms | 5.0 ms |
+
+What is left: the axis redraw of the two scrolling time axes (about 1 ms), the repaint (about 2.5 ms, of which shape labels are about 0.5 ms), and layout defaults for the shapes and annotations that changed.
 
 If a frame costs much more than these numbers, an update probably falls back. Count the `plotly_update` events, or set a breakpoint in `Plotly.update` and `Plotly.extendTraces`.
 
@@ -313,6 +337,10 @@ The trace folders keep a JavaScript `index.js`, because `tasks/generate_entry_po
 - In a batch, `updateRanges` only saves the ranges from before the batch. `batchCanvas` calls `flushRanges` at the end, then repaints. So axis ranges inside a batch are the old ones.
 - Tick labels of a scrolling axis get a new `translate` on each draw. `Drawing.bBox` shifts the cached box for a translate-only transform. Without that, each label is cloned and measured on each frame.
 - A fast path that cannot apply an update hands the whole update to `Plotly.update` or `Plotly.extendTraces`. It never applies part of it.
+- `updateCanvas` sets `fullLayout._reuseItem` for the time of its shapes and annotations defaults. `handleArrayContainerDefaults` then keeps the old full item of an input item that is deeply equal to the old input item at the same index. The hook puts the kept item back into the `_shapeIndices` or `_annIndices` of its old axes. Autorange and drawing still run for kept items.
+- `heatmapcanvas` rows with uneven edges draw as runs: consecutive rows whose edges stay within half a device pixel of a straight line take one `drawImage` (`drawRowRuns`). A run stops where the ring buffer wraps. Rows that go towards lower pixels draw flipped.
+- Lines-only `scattercanvas` traces convert their coordinates with `cachedCalcdata`. It keeps a copy of the last input and output, and converts only the values that are not a run of the old values. This makes a sliding window on a date axis cheap.
+- `_adjustTickLabelsOverflow` checks every label of an axis. `positionLabels` calls it once after its loop, not once for each label.
 - New shapes and annotations get their private keys, such as `_extremes`, from the old items at the same index. A fast path that replaces them must compute their autorange again: shapes with `calcAutorange`, annotations with `calcAutorange.fromDrawn` after they draw.
 - A color range change must redraw the colorbar. A bug once dropped this when every trace in the update took the heatmap z path.
 

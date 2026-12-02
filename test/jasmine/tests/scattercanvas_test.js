@@ -1123,6 +1123,42 @@ describe('Plotly.updateCanvas', () => {
         expectColor(dataPixel(gd, 5, 2), BLANK, 'old position');
     });
 
+    it('keeps the full items of shapes and annotations equal to the old ones', async () => {
+        const band = () => ({ type: 'rect', xref: 'x', yref: 'y', x0: 1, x1: 2, y0: -30, y1: -20, fillcolor: 'red' });
+        const label = (text) => ({ x: 5, y: 5, xref: 'x', yref: 'y', text });
+        await Plotly.newPlot(gd, [{ type: 'scattercanvas', x: [0, 10], y: [0, 10], mode: 'lines' }], {
+            width: 400,
+            height: 300,
+            shapes: [band()],
+            annotations: [label('a'), label('b')]
+        });
+        const oldShape = gd._fullLayout.shapes[0];
+        const oldAnns = gd._fullLayout.annotations.slice();
+        const fallbacks = spyFallback();
+
+        // new objects with the same content: the full items stay
+        await Plotly.updateCanvas(gd, {}, { shapes: [band()], annotations: [label('a'), label('c')] });
+        expect(gd._fullLayout.shapes[0]).toBe(oldShape);
+        expect(gd._fullLayout.shapes[0]._input).toBe(gd.layout.shapes[0]);
+        expect(gd._fullLayout.annotations[0]).toBe(oldAnns[0]);
+        expect(gd._fullLayout.annotations[1]).not.toBe(oldAnns[1]);
+        expect(gd._fullLayout.annotations[1].text).toBe('c');
+
+        // the kept shape still counts for autorange
+        expect(gd._fullLayout.yaxis._shapeIndices).toEqual([0]);
+        expect(gd._fullLayout.yaxis.range[0]).toBeLessThan(-30);
+
+        // a changed item, and an item at a new index, get new defaults
+        await Plotly.updateCanvas(gd, {}, { shapes: [{ ...band(), y0: -60 }, band()] });
+        expect(gd._fullLayout.shapes[0]).not.toBe(oldShape);
+        expect(gd._fullLayout.shapes[0].y0).toBe(-60);
+        expect(gd._fullLayout.shapes[1].y0).toBe(-30);
+        expect(gd._fullLayout.yaxis._shapeIndices).toEqual([0, 1]);
+        expect(gd._fullLayout.yaxis.range[0]).toBeLessThan(-60);
+        expect(gd._fullLayout._reuseItem).toBeUndefined();
+        expect(fallbacks()).toBe(0);
+    });
+
     it('autoranges from the new annotations, not from the old ones at the same index', async () => {
         await Plotly.newPlot(gd, [{ type: 'scattercanvas', x: [0, 10], y: [0, 10], mode: 'lines' }], {
             width: 400,
@@ -1754,5 +1790,70 @@ describe('scattercanvas lazy calcdata', () => {
         await Plotly.newPlot(gd, [{ type: 'scattercanvas', y: [0, 0, 0], mode: 'lines+markers' }], pixelLayout());
         await Plotly.updateCanvas(gd, { y: [[1, 2, 3]] }, {}, [0]);
         expect(gd.calcdata[0].length).toBe(3);
+    });
+});
+
+describe('scattercanvas coordinate cache', () => {
+    const { cachedCalcdata } = require('../../../src/traces/scattercanvas/lazy');
+    let gd;
+
+    beforeEach(() => {
+        gd = createGraphDiv();
+    });
+
+    afterEach(() => {
+        Plotly.purge(gd);
+        destroyGraphDiv();
+    });
+
+    it('converts only the new points of a sliding window, with the same result', async () => {
+        const t0 = Date.UTC(2026, 11, 2, 9, 0, 0);
+        const x = [];
+        const y = [];
+        for (let i = 0; i < 200; i++) {
+            x.push(new Date(t0 + i * 250).toISOString());
+            y.push(Math.sin(i / 7));
+        }
+        await Plotly.newPlot(gd, [{ type: 'scattercanvas', x, y, mode: 'lines' }], { width: 400, height: 300 });
+        const xa = gd._fullLayout.xaxis;
+        expect(xa.type).toBe('date');
+
+        for (let k = 0; k < 30; k++) {
+            const i = 200 + k;
+            await Plotly.extendCanvas(
+                gd,
+                { x: [[new Date(t0 + i * 250).toISOString()]], y: [[Math.sin(i / 7)]] },
+                [0],
+                200
+            );
+        }
+        const trace = gd._fullData[0];
+        spyOn(xa, 'd2c').and.callThrough();
+        await Plotly.extendCanvas(gd, { x: [[new Date(t0 + 230 * 250).toISOString()]], y: [[0]] }, [0], 200);
+        // only the new x point goes through d2c
+        expect(xa.d2c.calls.count()).toBe(1);
+
+        const lines = gd.calcdata[0][0]._canvasLines;
+        const fresh = xa.makeCalcdata(trace, 'x');
+        expect(Array.from(lines.xs)).toEqual(fresh);
+        expect(lines.n).toBe(200);
+        // the window ends at point 230: 57.5 s after t0
+        expect(gd._fullLayout.xaxis.range[1]).toBe('2026-12-02 09:00:57.5');
+    });
+
+    it('converts again the values that the app changed in place', () => {
+        const ax = { type: 'linear', d2c: (v) => +v * 2 };
+        const arr = [1, 2, 3, 4];
+        const trace = { x: arr, _length: 4 };
+        expect(cachedCalcdata(trace, ax, 'x')).toEqual([2, 4, 6, 8]);
+
+        // the same array, changed in place
+        arr[2] = 30;
+        expect(cachedCalcdata(trace, ax, 'x')).toEqual([2, 4, 60, 8]);
+
+        // a slid window with a new end
+        trace.x = [4, 5];
+        trace._length = 2;
+        expect(cachedCalcdata(trace, ax, 'x')).toEqual([8, 10]);
     });
 });

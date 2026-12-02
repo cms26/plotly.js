@@ -45,8 +45,21 @@ module.exports = function handleArrayContainerDefaults(parentObjIn, parentObjOut
     var templater = Template.arrayTemplater(parentObjOut, name, inclusionAttr);
     var i, itemOut;
 
+    // Plotly.updateCanvas sets this hook for the time of its call. It gives
+    // back the old full item for an input item equal to the old one, so the
+    // item defaults do not run again.
+    var reuseItem = parentObjOut._reuseItem;
+
     for(i = 0; i < contIn.length; i++) {
         var itemIn = contIn[i];
+
+        if(reuseItem) {
+            var reused = reuseItem(name, i, itemIn);
+            if(reused) {
+                contOut.push(reused);
+                continue;
+            }
+        }
 
         if(!Lib.isPlainObject(itemIn)) {
             itemOut = templater.newItem({});

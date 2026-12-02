@@ -101,6 +101,10 @@ Autorange and the axis redraw also run once, at the end. Inside `fn`, the axis r
 
 If `fn` returns a promise, the paint occurs when the promise settles. Batches can nest. Only the outermost batch paints.
 
+### Shapes and annotations in the frame loop
+
+`Plotly.updateCanvas` keeps a shape or annotation that equals the old one at the same index. Its defaults do not run again. Put the items that do not change first in the arrays, and the items that change after them.
+
 ### Dense lines
 
 A line with more than two points per pixel column draws the first, last, lowest and highest point of each column. Peaks stay visible, and the line covers the same pixels. This applies to lines with `line.shape: 'linear'` and x values in order. Other lines draw every point.

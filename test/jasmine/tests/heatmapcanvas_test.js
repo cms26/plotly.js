@@ -929,3 +929,92 @@ describe('heatmapcanvas mip levels', () => {
         expect(gd._fullData[0]._canvasHeatmap.mips).toBeUndefined();
     });
 });
+
+describe('heatmapcanvas row runs', () => {
+    const { drawRowRuns } = require('../../../src/plots/cartesian/canvas_layer/draw_heatmap');
+    const snap = (v) => Math.round(v);
+
+    function runs(rowPx, start, capacity, tol) {
+        const out = [];
+        drawRowRuns(rowPx, rowPx.length - 1, start, capacity, tol, -Infinity, Infinity, snap, (texRow, n, a, b, flip) =>
+            out.push({ texRow, n, a, b, flip })
+        );
+        return out;
+    }
+
+    it('draws rows with small jitter as a few runs, within the tolerance', () => {
+        // 1000 rows of about 0.3 px, with jitter
+        const rowPx = [];
+        for (let i = 0; i <= 1000; i++) rowPx.push(i * 0.3 + 0.04 * Math.sin(i * 1.7));
+        const out = runs(rowPx, 0, 1000, 0.5);
+        expect(out.length).toBeLessThan(5);
+
+        // the runs cover every row once, in order, and each inner edge stays
+        // within the tolerance of its run's straight line
+        let next = 0;
+        for (const r of out) {
+            expect(r.texRow).toBe(next);
+            for (let k = 1; k < r.n; k++) {
+                const line = rowPx[r.texRow] + ((rowPx[r.texRow + r.n] - rowPx[r.texRow]) * k) / r.n;
+                expect(Math.abs(rowPx[r.texRow + k] - line)).toBeLessThanOrEqual(0.5 + 1e-9);
+            }
+            next += r.n;
+        }
+        expect(next).toBe(1000);
+    });
+
+    it('splits runs where the row spacing changes, and where the ring wraps', () => {
+        // 10 rows of 10 px, then 20 rows of 1 px, starting 5 rows before the wrap
+        const rowPx = [0];
+        for (let i = 0; i < 30; i++) rowPx.push(rowPx[i] + (i < 10 ? 10 : 1));
+        const out = runs(rowPx, 995, 1000, 0.5);
+        expect(out.map((r) => [r.texRow, r.n])).toEqual([
+            [995, 5],
+            [0, 5],
+            [5, 20]
+        ]);
+    });
+
+    it('flips runs whose rows go towards lower pixels', () => {
+        const rowPx = [];
+        for (let i = 0; i <= 20; i++) rowPx.push(200 - i * 4);
+        const out = runs(rowPx, 0, 100, 0.5);
+        expect(out).toEqual([{ texRow: 0, n: 20, a: 120, b: 200, flip: true }]);
+    });
+
+    it('paints each uneven row in its own color', async () => {
+        const gd = createGraphDiv();
+        // 50 rows with uneven centers, values alternating 0 and 10
+        const y = [];
+        const z = [];
+        for (let i = 0; i < 50; i++) {
+            y.push(i + 0.2 * Math.sin(i * 1.7));
+            z.push([i % 2 ? 0 : 10, i % 2 ? 0 : 10]);
+        }
+        await Plotly.newPlot(
+            gd,
+            [
+                {
+                    type: 'heatmapcanvas',
+                    z,
+                    y,
+                    zmin: 0,
+                    zmax: 10,
+                    colorscale: [
+                        [0, 'blue'],
+                        [1, 'red']
+                    ],
+                    showscale: false
+                }
+            ],
+            layout({ height: 340 })
+        );
+        for (let i = 1; i < 49; i++) {
+            const px = dataPixel(gd, 0.5, y[i]);
+            if (i % 2) expect(px[2]).toBeGreaterThan(200, 'row ' + i + ' blue');
+            else expect(px[0]).toBeGreaterThan(200, 'row ' + i + ' red');
+        }
+        Plotly.purge(gd);
+        destroyGraphDiv();
+    });
+});

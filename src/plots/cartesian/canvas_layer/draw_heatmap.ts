@@ -559,6 +559,61 @@ function drawLabels(ctx: CanvasRenderingContext2D, gd: GraphDiv, trace: any, cd0
 }
 
 /**
+ * Draw rows with uneven edges as few runs as possible. A run is a set of
+ * consecutive texture rows whose edges are all within `tol` of a straight
+ * line, so one scaled drawImage draws them all. Rows that come from a time
+ * axis with jitter, or from a change of row rate, make long runs.
+ *
+ * @param rowPx - the row edges in CSS pixels, rowCount + 1 of them
+ * @param start - the texture row of logical row 0
+ * @param capacity - the texture rows: a run stops where the ring wraps
+ * @param tol - the largest edge error, in CSS pixels
+ * @param rowLo - the first visible pixel along the rows
+ * @param rowHi - the last visible pixel along the rows
+ * @param snap - snaps an edge to a device pixel
+ * @param draw - draws texture rows from texRow, n of them, between
+ *   pixels a and b. flip is true if the rows go towards lower pixels.
+ */
+export function drawRowRuns(
+    rowPx: ArrayLike<number>,
+    rowCount: number,
+    start: number,
+    capacity: number,
+    tol: number,
+    rowLo: number,
+    rowHi: number,
+    snap: (v: number) => number,
+    draw: (texRow: number, n: number, a: number, b: number, flip: boolean) => void
+): void {
+    let i = 0;
+    while (i < rowCount) {
+        if (Math.max(rowPx[i], rowPx[i + 1]) < rowLo || Math.min(rowPx[i], rowPx[i + 1]) > rowHi) {
+            i++;
+            continue;
+        }
+        // the slopes that keep each inner edge within tol of the line from
+        // edge i to the last edge of the run
+        const p0 = rowPx[i];
+        let slopeLo = -Infinity;
+        let slopeHi = Infinity;
+        let j = i + 1;
+        while (j < rowCount && (start + j) % capacity !== 0) {
+            const m = j - i;
+            slopeLo = Math.max(slopeLo, (rowPx[j] - tol - p0) / m);
+            slopeHi = Math.min(slopeHi, (rowPx[j] + tol - p0) / m);
+            const slope = (rowPx[j + 1] - p0) / (m + 1);
+            if (slope < slopeLo || slope > slopeHi) break;
+            j++;
+        }
+        const flip = rowPx[j] < rowPx[i];
+        const a = snap(Math.min(rowPx[i], rowPx[j]));
+        const b = snap(Math.max(rowPx[i], rowPx[j]));
+        if (b > a) draw((start + i) % capacity, j - i, a, b, flip);
+        i = j;
+    }
+}
+
+/**
  * Pick the mip level to draw from. With more columns than device pixels,
  * plain scaling skips columns and can drop a one-column peak. Then use the
  * finest level whose texels are at least one device pixel wide.
@@ -685,13 +740,35 @@ export function drawHeatmap(ctx: CanvasRenderingContext2D, gd: GraphDiv, plotinf
         ctx.save();
         if (level) clipToExtent();
         place(cw * f, 1, colPx[0], 0);
-        for (let i = 0; i < rowCount; i++) {
-            const a = snap(Math.min(rowPx[i], rowPx[i + 1]) + Math.floor(rowGap / 2));
-            const b = snap(Math.max(rowPx[i], rowPx[i + 1]) - Math.ceil(rowGap / 2));
-            const size = b - a;
-            if (size <= 0 || a > rowHi || b < rowLo) continue;
-            const texRow = (state.start + i) % state.capacity;
-            ctx.drawImage(src, 0, texRow, srcWidth, 1, 0, a, srcWidth, size);
+        if (rowGap) {
+            for (let i = 0; i < rowCount; i++) {
+                const a = snap(Math.min(rowPx[i], rowPx[i + 1]) + Math.floor(rowGap / 2));
+                const b = snap(Math.max(rowPx[i], rowPx[i + 1]) - Math.ceil(rowGap / 2));
+                const size = b - a;
+                if (size <= 0 || a > rowHi || b < rowLo) continue;
+                const texRow = (state.start + i) % state.capacity;
+                ctx.drawImage(src, 0, texRow, srcWidth, 1, 0, a, srcWidth, size);
+            }
+        } else {
+            drawRowRuns(
+                rowPx,
+                rowCount,
+                state.start,
+                state.capacity,
+                0.5 / ratio,
+                rowLo,
+                rowHi,
+                snap,
+                (texRow, n, a, b, flip) => {
+                    if (flip) {
+                        ctx.save();
+                        ctx.translate(0, a + b);
+                        ctx.scale(1, -1);
+                    }
+                    ctx.drawImage(src, 0, texRow, srcWidth, n, 0, a, srcWidth, b - a);
+                    if (flip) ctx.restore();
+                }
+            );
         }
         ctx.restore();
     } else if (rowUniform) {

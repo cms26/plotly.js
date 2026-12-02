@@ -1,0 +1,1 @@
+- Check the tick label overflow of an axis once after the labels are placed, not once for each label [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]

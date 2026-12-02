@@ -274,19 +274,67 @@ function applyTraceUpdate(gd: GraphDiv, plan: TracePlan[]): boolean {
 }
 
 function applyLayoutUpdate(gd: GraphDiv, layoutKeys: LayoutArrayKey[], layoutUpdate: Record<string, any>): void {
-    const fullLayout = gd._fullLayout;
+    const fullLayout: any = gd._fullLayout;
     const layout: any = gd.layout;
     const axList: any[] = Axes.list(gd);
 
     for (let i = 0; i < layoutKeys.length; i++) {
         const key = layoutKeys[i];
+        const prevIn: any[] = Array.isArray(layout[key]) ? layout[key] : [];
+        const prevOut: any[] = Array.isArray(fullLayout[key]) ? fullLayout[key] : [];
         layout[key] = layoutUpdate[key];
 
+        // the axes of each old item, so that a reused item can join them again
         const stash = key === 'shapes' ? '_shapeIndices' : '_annIndices';
-        for (let j = 0; j < axList.length; j++) axList[j][stash] = [];
+        const oldIndices: number[][] = new Array(axList.length);
+        for (let j = 0; j < axList.length; j++) {
+            oldIndices[j] = axList[j][stash] || [];
+            axList[j][stash] = [];
+        }
 
-        Registry.getComponentMethod(key, 'supplyLayoutDefaults')(layout, fullLayout, gd._fullData);
+        // An item equal to the old item at the same index keeps its full item:
+        // its defaults are the same. Their autorange and drawing still run.
+        fullLayout._reuseItem = (name: string, index: number, itemIn: any) => {
+            if (name !== key || index >= prevIn.length) return;
+            const old = prevOut[index];
+            if (!old || old._index !== index || old._input !== prevIn[index]) return;
+            if (!Lib.isPlainObject(itemIn) || !sameInput(itemIn, prevIn[index])) return;
+            old._input = itemIn;
+            for (let j = 0; j < axList.length; j++) {
+                if (oldIndices[j].indexOf(index) !== -1) axList[j][stash].push(index);
+            }
+            return old;
+        };
+        try {
+            Registry.getComponentMethod(key, 'supplyLayoutDefaults')(layout, fullLayout, gd._fullData);
+        } finally {
+            delete fullLayout._reuseItem;
+        }
     }
+}
+
+/**
+ * Tell if two input items are equal: the same keys with the same values,
+ * compared deeply.
+ */
+function sameInput(a: any, b: any): boolean {
+    if (a === b) return true;
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+        return a !== a && b !== b; // two NaN values
+    }
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) {
+        if (a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) if (!sameInput(a[i], b[i])) return false;
+        return true;
+    }
+    if (!Lib.isPlainObject(a) || !Lib.isPlainObject(b)) return false;
+    const keys = Object.keys(a);
+    if (keys.length !== Object.keys(b).length) return false;
+    for (const k of keys) {
+        if (!Object.prototype.hasOwnProperty.call(b, k) || !sameInput(a[k], b[k])) return false;
+    }
+    return true;
 }
 
 /** The color range of a trace, to tell when its colorbar must redraw. */
