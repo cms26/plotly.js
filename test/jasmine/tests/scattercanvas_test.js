@@ -1642,6 +1642,27 @@ describe('scattercanvas dense lines', () => {
         return y;
     }
 
+    it('maps points to the same pixels as the axis c2p, on date and linear axes', async () => {
+        const { lineSegments } = require('../../../src/plots/cartesian/canvas_layer/line_segments');
+        const t0 = Date.UTC(2026, 11, 2);
+        const x = [];
+        const y = [];
+        for (let i = 0; i < 50; i++) {
+            x.push(new Date(t0 + i * 1234.5).toISOString().replace('Z', ''));
+            y.push(Math.sin(i) * 3.3);
+        }
+        await Plotly.newPlot(gd, [{ type: 'scattercanvas', x, y, mode: 'lines' }], { width: 400, height: 300 });
+        const xa = gd._fullLayout.xaxis;
+        const ya = gd._fullLayout.yaxis;
+        expect(xa.type).toBe('date');
+        const xs = xa.makeCalcdata(gd._fullData[0], 'x');
+        const ys = ya.makeCalcdata(gd._fullData[0], 'y');
+        const [points] = lineSegments(xs, ys, 50, xa, ya, false, false);
+        for (let i = 0; i < 50; i++) {
+            expect(points[i]).toEqual([xa.c2p(xs[i]), ya.c2p(ys[i])]);
+        }
+    });
+
     it('keeps a one-point peak in a dense line', async () => {
         const n = 20000;
         const x = Float64Array.from({ length: n }, (_, i) => (i * 10) / n);

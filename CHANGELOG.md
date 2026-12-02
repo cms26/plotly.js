@@ -24,6 +24,7 @@ These changes are on the cms26 fork only. At a release, the build generates this
 - `Plotly.updateCanvas` keeps the full item of a shape or annotation that equals an old item, at any index, and skips its defaults.
 - An axis redraw from a canvas fast path skips `doAutoMargin` when the axis pushes the same margin as before.
 - The `heatmapcanvas` fast paths convert only the new values of a sliding `x` or `y` array.
+- The decimation of dense `scattercanvas` lines allocates only the points it draws, and maps linear and date axes without a call per point. It is 4 to 6 times faster, with the same output.
 - `heatmapcanvas` colors a mip level only when a paint uses it. Appends and color changes update the values of every level, but color one level at most.
 - `heatmapcanvas` draws rows with uneven edges, as from a time axis with jitter, as a few runs, not one `drawImage` for each row.
 - Lines-only `scattercanvas` traces convert only the new points of a sliding window, as after `Plotly.extendCanvas` on a date axis.

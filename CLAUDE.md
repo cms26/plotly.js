@@ -271,6 +271,9 @@ The demo spectrum analyzer: spectrum, max hold, a waterfall of up to 1,200 rows 
 | reused shapes and annotations, row runs, coordinate cache, tick label overflow check once per axis | 3.5 ms | 5.0 ms |
 | reuse at any index, no `doAutoMargin` for an unchanged margin push, cached waterfall time edges | 3.3 ms | 4.2 ms |
 | mip levels colored only when a paint uses them | 3.0 ms | 3.4 ms |
+| line decimation without an allocation per point | 2.75 ms | 3.35 ms |
+
+The rows are measured on different runs. The machine noise is about ±0.5 ms, so compare builds in the same run.
 
 What is left: the axis redraw of the two scrolling time axes (about 1 ms), the repaint (about 2.5 ms, of which shape labels are about 0.5 ms), and layout defaults for the shapes and annotations that changed.
 
@@ -318,7 +321,7 @@ Read this before you change the canvas traces or the fast paths. Follow @AGENTS.
 | `src/plots/cartesian/canvas_layer/index.ts` | the canvas element, `repaint`, `requestRepaint` (one per microtask), `repaintOrDefer` (for `batchCanvas`), `flush` |
 | `src/plots/cartesian/canvas_layer/eligibility.ts` | which shapes and annotations go on the canvas |
 | `src/plots/cartesian/canvas_layer/draw_traces.ts` | the paint order per subplot, scatter geometry, markers, text, error bars |
-| `src/plots/cartesian/canvas_layer/line_segments.ts` | the M4 decimation of dense linear lines |
+| `src/plots/cartesian/canvas_layer/line_segments.ts` | the M4 decimation of dense linear lines. It maps linear and date axes with `_m` and `_b` and the rounding of `l2p`, not through `c2p`, and allocates arrays only for the points it draws. |
 | `src/plots/cartesian/canvas_layer/draw_heatmap.ts` | the heatmap texture: lookup table, ring buffer, `Float32Array` values, column mip levels, hover view |
 | `src/plots/cartesian/canvas_layer/draw_shapes.ts`, `draw_annotations.ts`, `text.ts` | shapes, annotations and text on the canvas |
 | `src/plot_api/update_canvas.ts`, `extend_canvas.ts`, `batch_canvas.ts` | the fast paths |

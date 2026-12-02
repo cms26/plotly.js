@@ -1,31 +1,20 @@
 type Point = [number, number];
 
-/** A pixel column of a dense line: its first, last, lowest and highest points. */
-interface Bucket {
-    column: number;
-    first: Point;
-    last: Point;
-    min: Point;
-    max: Point;
-    minIndex: number;
-    maxIndex: number;
-    firstIndex: number;
-    lastIndex: number;
-}
-
 /** Lines with more points than this many per pixel column get decimated. */
 export const DECIMATE_POINTS_PER_PIXEL = 2;
 
-function emitBucket(b: Bucket, out: Point[]): void {
-    // the points in index order, without duplicates: first, min/max, last
-    const pts: [number, Point][] = [[b.firstIndex, b.first]];
-    if (b.minIndex !== b.firstIndex) pts.push([b.minIndex, b.min]);
-    if (b.maxIndex !== b.firstIndex && b.maxIndex !== b.minIndex) pts.push([b.maxIndex, b.max]);
-    if (b.lastIndex !== b.firstIndex && b.lastIndex !== b.minIndex && b.lastIndex !== b.maxIndex) {
-        pts.push([b.lastIndex, b.last]);
+/**
+ * The calc-to-pixel function of an axis. Linear and date axes without
+ * rangebreaks map with their scale directly, with the rounding of
+ * `ax.l2p`: the same values as `ax.c2p`, without a call through it.
+ */
+function pixelFn(ax: any): (v: number) => number {
+    if ((ax.type === 'linear' || ax.type === 'date') && !(ax.rangebreaks && ax.rangebreaks.length)) {
+        const m = ax._m;
+        const b = ax._b;
+        return (v: number) => Math.round((b + m * v) * 100) / 100;
     }
-    pts.sort((p, q) => p[0] - q[0]);
-    for (let i = 0; i < pts.length; i++) out.push(pts[i][1]);
+    return (v: number) => ax.c2p(v);
 }
 
 /**
@@ -61,18 +50,44 @@ export function lineSegments(
     const segments: Point[][] = [];
     let current: Point[] = [];
     const width = xa._length;
+    const toPx = pixelFn(xa);
+    const toPy = pixelFn(ya);
 
     let direction = 0; // +1 or -1 once known
     let prevPx = NaN;
-    let bucket: Bucket | null = null;
     let before: Point | null = null; // the last point left of the view
     let leftView = false;
 
+    // the pixel column being collected: its first, last, lowest and highest
+    // points, as plain numbers, so that no point allocates until it is drawn
+    let hasBucket = false;
+    let column = 0;
+    let firstI = 0,
+        firstX = 0,
+        firstY = 0;
+    let lastI = 0,
+        lastX = 0,
+        lastY = 0;
+    let minI = 0,
+        minX = 0,
+        minY = 0;
+    let maxI = 0,
+        maxX = 0,
+        maxY = 0;
+
+    // the points in index order, without duplicates: first, min and max, last
     const flush = () => {
-        if (bucket) {
-            emitBucket(bucket, current);
-            bucket = null;
-        }
+        if (!hasBucket) return;
+        hasBucket = false;
+        current.push([firstX, firstY]);
+        const minNew = minI !== firstI;
+        const maxNew = maxI !== firstI && maxI !== minI;
+        if (minNew && maxNew) {
+            if (minI < maxI) current.push([minX, minY], [maxX, maxY]);
+            else current.push([maxX, maxY], [minX, minY]);
+        } else if (minNew) current.push([minX, minY]);
+        else if (maxNew) current.push([maxX, maxY]);
+        if (lastI !== firstI && lastI !== minI && lastI !== maxI) current.push([lastX, lastY]);
     };
     const endSegment = () => {
         flush();
@@ -82,15 +97,17 @@ export function lineSegments(
     };
 
     for (let i = 0; i < n; i++) {
-        const x = +xs[i];
-        const y = +ys[i];
-        if (x !== x || y !== y || xs[i] === undefined || ys[i] === undefined) {
+        const xi = xs[i];
+        const yi = ys[i];
+        const x = +xi;
+        const y = +yi;
+        if (x !== x || y !== y || xi === undefined || yi === undefined) {
             if (!connectGaps) endSegment();
             continue;
         }
 
-        const px = xa.c2p(x);
-        const py = ya.c2p(y);
+        const px = toPx(x);
+        const py = toPy(y);
         if (!isFinite(px) || !isFinite(py)) {
             if (!connectGaps) endSegment();
             continue;
@@ -112,7 +129,7 @@ export function lineSegments(
         // past the view: keep the first point there, then stop drawing this run
         const outside = direction >= 0 ? px > width + 1 : px < -1;
         const notYet = direction >= 0 ? px < -1 : px > width + 1;
-        if (notYet && !current.length && !bucket) {
+        if (notYet && !current.length && !hasBucket) {
             before = [px, py];
             continue;
         }
@@ -132,32 +149,28 @@ export function lineSegments(
             before = null;
         }
 
-        const column = Math.floor(px);
-        const point: Point = [px, py];
-        if (!bucket || bucket.column !== column) {
+        const col = Math.floor(px);
+        if (!hasBucket || col !== column) {
             flush();
-            bucket = {
-                column,
-                first: point,
-                last: point,
-                min: point,
-                max: point,
-                firstIndex: i,
-                lastIndex: i,
-                minIndex: i,
-                maxIndex: i
-            };
+            hasBucket = true;
+            column = col;
+            firstI = lastI = minI = maxI = i;
+            firstX = lastX = minX = maxX = px;
+            firstY = lastY = minY = maxY = py;
         } else {
-            bucket.last = point;
-            bucket.lastIndex = i;
+            lastI = i;
+            lastX = px;
+            lastY = py;
             // pixel y grows downward: the highest value has the lowest py
-            if (py > bucket.min[1]) {
-                bucket.min = point;
-                bucket.minIndex = i;
+            if (py > minY) {
+                minI = i;
+                minX = px;
+                minY = py;
             }
-            if (py < bucket.max[1]) {
-                bucket.max = point;
-                bucket.maxIndex = i;
+            if (py < maxY) {
+                maxI = i;
+                maxX = px;
+                maxY = py;
             }
         }
     }
