@@ -10,3 +10,4 @@
 - Run autorange and the axis redraw once per `Plotly.batchCanvas` call [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Keep the full items of shapes and annotations that do not change in `Plotly.updateCanvas`, draw uneven `heatmapcanvas` rows as runs, and convert only the new points of a lines-only `scattercanvas` window [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Skip the margin computation when a canvas fast-path axis redraw pushes the same margin, and keep shapes and annotations equal to an old item at any index [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
+- Color a `heatmapcanvas` mip level only when a paint uses it [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]

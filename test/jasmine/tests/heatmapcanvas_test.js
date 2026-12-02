@@ -905,6 +905,54 @@ describe('heatmapcanvas mip levels', () => {
         expect(seams).toBe(0);
     });
 
+    it('paints a mip level only when a paint uses it', async () => {
+        await plotWide(20);
+        const state = () => gd._fullData[0]._canvasHeatmap;
+        const levelOf = (factor) => state().mips.find((m) => m.factor === factor);
+
+        // new rows with a carrier at column 3000
+        for (let i = 0; i < 5; i++) {
+            await Plotly.extendCanvas(gd, { z: [[wideRow(3000)]] }, [0], 20);
+        }
+        canvasLayer.flush(gd);
+        const used = state().mips.filter((m) => !m.dirtyCount && !m.allDirty);
+        expect(used.length).withContext('used').toBeGreaterThan(0);
+        // the factor 2 level is not in use: it waits for a paint
+        expect(levelOf(2).allDirty || levelOf(2).dirtyCount > 0).toBe(true);
+
+        // zoom in: the factor 2 level gets its paint, with the new rows
+        await Plotly.relayout(gd, { 'xaxis.range': [2700, 3300] });
+        canvasLayer.flush(gd);
+        expect(levelOf(2).dirtyCount).toBe(0);
+        expect(levelOf(2).allDirty).toBe(false);
+        expect(hotPixelsAt(3000)).withContext('zoomed carrier ' + state().mips.map((m) => m.factor + ':' + m.dirtyCount).join(',')).toBeGreaterThan(0);
+
+        // a color change while zoomed in, then zoom out: that level gets the new colors
+        await Plotly.updateCanvas(
+            gd,
+            {
+                colorscale: [
+                    [
+                        [0, 'blue'],
+                        [1, 'lime']
+                    ]
+                ]
+            },
+            {},
+            [0]
+        );
+        await Plotly.relayout(gd, { 'xaxis.autorange': true });
+        canvasLayer.flush(gd);
+        const xa = gd._fullLayout.xaxis;
+        const ya = gd._fullLayout.yaxis;
+        let green = 0;
+        for (let dx = -1; dx <= 1; dx++) {
+            const c = readPixel(gd, xa._offset + xa.c2p(3000) + dx, ya._offset + 10);
+            if (c[1] > 200 && c[0] < 100) green++;
+        }
+        expect(green).withContext('green').toBeGreaterThan(0);
+    });
+
     it('updates the mip levels on append and recolor', async () => {
         await plotWide(20);
         await Plotly.extendCanvas(gd, { z: [[wideRow(3000)]] }, [0], 20);

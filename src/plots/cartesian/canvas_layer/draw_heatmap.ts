@@ -74,6 +74,11 @@ interface MipLevel {
     canvas: Canvas2D;
     ctx: CanvasRenderingContext2D;
     values: Float32Array;
+    /** Texture rows whose values changed since the last paint of the level. */
+    dirty: Uint8Array;
+    dirtyCount: number;
+    /** Every row needs a paint, as after a color change. */
+    allDirty: boolean;
 }
 
 /** The narrowest mip level. Below it, a screen has more pixels than columns anyway. */
@@ -214,15 +219,12 @@ function maxOf(a: number, b: number): number {
     return a > b ? a : b;
 }
 
-/** Fill mip rows [row0, row0 + count) of `level` from the level below. */
-function reduceRows(
-    state: HeatmapTexture,
-    srcValues: Float32Array,
-    srcWidth: number,
-    level: MipLevel,
-    row0: number,
-    count: number
-): void {
+/**
+ * Fill the values of mip rows [row0, row0 + count) of `level` from the
+ * level below. The colors of these rows wait for the next paint that uses
+ * the level (see paintMipLevel).
+ */
+function reduceRows(srcValues: Float32Array, srcWidth: number, level: MipLevel, row0: number, count: number): void {
     const w = level.width;
     const out = level.values;
     for (let r = row0; r < row0 + count; r++) {
@@ -233,16 +235,42 @@ function reduceRows(
             const b = 2 * j + 1 < srcWidth ? srcValues[src + 2 * j + 1] : NaN;
             out[dst + j] = maxOf(a, b);
         }
+        if (!level.allDirty && !level.dirty[r]) {
+            level.dirty[r] = 1;
+            level.dirtyCount++;
+        }
     }
-    const image = level.ctx.createImageData(w, count);
-    colorValues(
-        out.subarray(row0 * w, (row0 + count) * w),
-        new Uint32Array(image.data.buffer),
-        state.lut,
-        state.zmin,
-        state.zmax
-    );
-    level.ctx.putImageData(image, 0, row0);
+}
+
+/** Color the rows of a mip level that changed since its last paint. */
+function paintMipLevel(state: HeatmapTexture, level: MipLevel): void {
+    const w = level.width;
+    const paintRows = (row0: number, count: number) => {
+        const image = level.ctx.createImageData(w, count);
+        colorValues(
+            level.values.subarray(row0 * w, (row0 + count) * w),
+            new Uint32Array(image.data.buffer),
+            state.lut,
+            state.zmin,
+            state.zmax
+        );
+        level.ctx.putImageData(image, 0, row0);
+    };
+    if (level.allDirty) {
+        paintRows(0, state.capacity);
+    } else if (level.dirtyCount) {
+        const dirty = level.dirty;
+        for (let r = 0; r < state.capacity; r++) {
+            if (!dirty[r]) continue;
+            let end = r;
+            while (end < state.capacity && dirty[end]) dirty[end++] = 0;
+            paintRows(r, end - r);
+            r = end;
+        }
+    }
+    level.allDirty = false;
+    level.dirty.fill(0);
+    level.dirtyCount = 0;
 }
 
 /**
@@ -262,9 +290,12 @@ function buildMips(state: HeatmapTexture): void {
             width,
             canvas,
             ctx: canvas.getContext('2d') as CanvasRenderingContext2D,
-            values: new Float32Array(width * state.capacity)
+            values: new Float32Array(width * state.capacity),
+            dirty: new Uint8Array(state.capacity),
+            dirtyCount: 0,
+            allDirty: true
         };
-        reduceRows(state, srcValues, srcWidth, level, 0, state.capacity);
+        reduceRows(srcValues, srcWidth, level, 0, state.capacity);
         state.mips.push(level);
         srcValues = level.values;
         srcWidth = width;
@@ -277,20 +308,16 @@ function updateMipRows(state: HeatmapTexture, texRow: number, count: number): vo
     let srcValues = state.values;
     let srcWidth = state.width;
     for (const level of state.mips) {
-        reduceRows(state, srcValues, srcWidth, level, texRow, count);
+        reduceRows(srcValues, srcWidth, level, texRow, count);
         srcValues = level.values;
         srcWidth = level.width;
     }
 }
 
-/** Recolor every mip level, after a color change. */
+/** Mark every mip level for a recolor, after a color change. */
 function recolorMips(state: HeatmapTexture): void {
     if (!state.mips) return;
-    for (const level of state.mips) {
-        const image = level.ctx.createImageData(level.width, state.capacity);
-        colorValues(level.values, new Uint32Array(image.data.buffer), state.lut, state.zmin, state.zmax);
-        level.ctx.putImageData(image, 0, 0);
-    }
+    for (const level of state.mips) level.allDirty = true;
 }
 
 /**
@@ -633,6 +660,7 @@ function pickMipLevel(state: HeatmapTexture, cw: number, ratio: number): MipLeve
         level = m;
         if (m.factor >= colsPerPixel) break;
     }
+    if (level) paintMipLevel(state, level);
     return level;
 }
 

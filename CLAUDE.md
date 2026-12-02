@@ -270,6 +270,7 @@ The demo spectrum analyzer: spectrum, max hold, a waterfall of up to 1,200 rows 
 | batched autorange, translate-only tick label boxes | 6.0 ms | 6.5 ms |
 | reused shapes and annotations, row runs, coordinate cache, tick label overflow check once per axis | 3.5 ms | 5.0 ms |
 | reuse at any index, no `doAutoMargin` for an unchanged margin push, cached waterfall time edges | 3.3 ms | 4.2 ms |
+| mip levels colored only when a paint uses them | 3.0 ms | 3.4 ms |
 
 What is left: the axis redraw of the two scrolling time axes (about 1 ms), the repaint (about 2.5 ms, of which shape labels are about 0.5 ms), and layout defaults for the shapes and annotations that changed.
 
@@ -332,6 +333,7 @@ The trace folders keep a JavaScript `index.js`, because `tasks/generate_entry_po
 - One `<canvas class="canvas-layer">` per figure, in `_glcontainer`. Plot code asks for a repaint. It never paints a trace by itself.
 - Paint order per subplot: zorder, then heatmaps under scatter traces, then trace index. Shapes below, traces, shapes above, annotations.
 - A heatmap texture with user rows keeps logical row `i` at texture row `(start + i) % capacity`. `trace.z[i]` is logical row `i`. The `values` array, the mip levels, `rowMin` and `rowMax` use the same rows.
+- The mip levels keep their `values` up to date on each append, for every level. Their canvas is colored only when a paint picks the level (`paintMipLevel` in `pickMipLevel`). Rows that changed since then are in `dirty`; after a color change or a build, `allDirty` is set. So the canvas of a level that no paint uses can be out of date. Read the `values`, not the canvas.
 - `cd0._canvasZStale` marks a heatmap `cd0.z` that appends left out of date. Hover uses `makeZView`. Cell labels call `refreshCalcdata`.
 - `cd0._canvasLines` marks lazy scatter calcdata. `materialize` replaces it in `gd.calcdata` for hover and selection.
 - The fast paths call `repaintOrDefer`, not `repaint`, so that `batchCanvas` can merge repaints.
