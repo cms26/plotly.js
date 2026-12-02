@@ -97,6 +97,8 @@ Plotly.batchCanvas(gd, () => {
 });
 ```
 
+Autorange and the axis redraw also run once, at the end. Inside `fn`, the axis ranges are the ranges from before the batch.
+
 If `fn` returns a promise, the paint occurs when the promise settles. Batches can nest. Only the outermost batch paints.
 
 ### Dense lines

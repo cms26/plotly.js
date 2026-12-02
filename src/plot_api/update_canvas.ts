@@ -348,16 +348,40 @@ function recalcTraces(gd: GraphDiv, plan: TracePlan[]): boolean {
  * Axes with a fixed range keep it, so a zoomed plot stays zoomed.
  */
 export function updateRanges(gd: GraphDiv): void {
-    const axList: any[] = Axes.list(gd, '', true);
-    const before: number[][] = new Array(axList.length);
-    for (let i = 0; i < axList.length; i++) before[i] = axList[i].range.slice();
+    // in Plotly.batchCanvas, autorange and the axis redraw run once, at the end
+    if (gd._canvasBatch) {
+        if (!gd._canvasBatchRanges) gd._canvasBatchRanges = snapshotRanges(gd);
+        return;
+    }
+    applyRanges(gd, snapshotRanges(gd));
+}
 
+/**
+ * Run the autorange and the axis redraw that a batch deferred.
+ *
+ * @param gd - the graph div
+ */
+export function flushRanges(gd: GraphDiv): void {
+    const before = gd._canvasBatchRanges;
+    if (!before) return;
+    gd._canvasBatchRanges = undefined;
+    applyRanges(gd, before);
+}
+
+function snapshotRanges(gd: GraphDiv): Record<string, number[]> {
+    const out: Record<string, number[]> = {};
+    for (const ax of Axes.list(gd, '', true) as any[]) out[ax._id] = ax.range.slice();
+    return out;
+}
+
+function applyRanges(gd: GraphDiv, before: Record<string, number[]>): void {
+    const axList: any[] = Axes.list(gd, '', true);
     subroutines.doAutoRangeAndConstraints(gd);
 
     const changed: string[] = [];
-    for (let i = 0; i < axList.length; i++) {
-        const range = axList[i].range;
-        if (range[0] !== before[i][0] || range[1] !== before[i][1]) changed.push(axList[i]._id);
+    for (const ax of axList) {
+        const old = before[ax._id];
+        if (!old || ax.range[0] !== old[0] || ax.range[1] !== old[1]) changed.push(ax._id);
     }
 
     if (changed.length) {

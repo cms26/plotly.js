@@ -7,3 +7,4 @@
 - Paint no seams between `heatmapcanvas` cells thinner than a pixel with uneven spacing, and keep column peaks with uneven rows [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Autorange from the new annotations after `Plotly.updateCanvas`, not from the old annotations at the same index [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Grow the `heatmapcanvas` texture in steps in `Plotly.extendCanvas`, so a `maxPoints` that rises on each call does not rebuild it on each call [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
+- Run autorange and the axis redraw once per `Plotly.batchCanvas` call [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]

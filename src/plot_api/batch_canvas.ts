@@ -1,11 +1,14 @@
 import Lib from '../lib';
 import * as canvasLayer from '../plots/cartesian/canvas_layer';
+import { flushRanges } from './update_canvas';
 import type { GraphDiv } from '../types/core/graph-div.internal';
 
 /**
- * Run several canvas fast-path calls and paint the canvas once at the end.
- * Inside `fn`, `Plotly.updateCanvas` and `Plotly.extendCanvas` update the
- * data, the axes and the textures, but skip their own repaint. For a
+ * Run several canvas fast-path calls, then autorange, redraw the changed
+ * axes and paint the canvas once at the end. Inside `fn`,
+ * `Plotly.updateCanvas` and `Plotly.extendCanvas` update the data and the
+ * textures, but skip their own autorange, axis redraw and repaint. Axis
+ * ranges inside `fn` are the ranges from before the batch. For a
  * spectrum display with a waterfall, one frame then paints once:
  *
  *     Plotly.batchCanvas(gd, () => {
@@ -26,7 +29,10 @@ export default function batchCanvas(gdOrId: GraphDiv | string, fn: (gd: GraphDiv
 
     const finish = (): GraphDiv => {
         gd._canvasBatch -= 1;
-        if (!gd._canvasBatch && gd._canvasBatchDirty) {
+        if (gd._canvasBatch) return gd;
+        // the axes first, so that the paint uses the new ranges
+        flushRanges(gd);
+        if (gd._canvasBatchDirty) {
             gd._canvasBatchDirty = false;
             canvasLayer.repaint(gd);
         }

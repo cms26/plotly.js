@@ -21,6 +21,8 @@ These changes are on the cms26 fork only. At a release, the build generates this
 - `Plotly.batchCanvas(gd, fn)`: one canvas paint for all fast-path calls in `fn`.
 
 ### Performance
+- `Plotly.batchCanvas` runs autorange and the axis redraw once, at the end of the batch. Before, each fast-path call in the batch ran them.
+- `Drawing.bBox` shifts the cached box of a label whose transform is a translate only. Tick labels on a scrolling axis no longer get cloned and measured on each frame. This also helps SVG plots on pan and zoom.
 - Dense `scattercanvas` lines (more than 2 points per pixel column, x in order) draw the first, last, lowest and highest point of each column.
 - Lines-only `scattercanvas` traces keep their coordinate arrays after fast-path updates. Hover and selection build the full calcdata on demand. `gd.calcdata[i]` then has one item.
 - `heatmapcanvas` keeps max-reduced column levels and draws from them when there are more columns than device pixels. Peaks stay visible.

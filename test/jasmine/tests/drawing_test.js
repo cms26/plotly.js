@@ -443,6 +443,44 @@ describe('Drawing', function() {
 
             node.parentNode.removeChild(node);
         });
+
+        it('shifts the cached box of a label with a translate only', function() {
+            function label(text, x, y, transform) {
+                var g = Drawing.tester.append('g');
+                g.append('text')
+                    .text(text)
+                    .attr({x: x, y: y, transform: transform, 'text-anchor': 'end'})
+                    .call(Drawing.font, {family: 'Arial', size: 13})
+                    .call(svgTextUtils.convertToTspans);
+                return g;
+            }
+
+            var appendSpy = spyOn(Drawing.tester.node(), 'appendChild').and.callThrough();
+
+            ['16:54:30', 'one<br>two lines'].forEach(function(text) {
+                // 'scale(1)' takes the path that measures the node,
+                // and gives the box to compare with
+                var measured = label(text, 4, 3, 'translate(-12.5,207.25) scale(1)');
+                var shifted = label(text, 4, 3, 'translate(-12.5,207.25)');
+                var moved = label(text, 4, 3, 'translate(30 -8)');
+
+                var expected = Drawing.bBox(measured.node());
+                var actual = Drawing.bBox(shifted.node());
+                ['height', 'width', 'left', 'right', 'top', 'bottom'].forEach(function(dim) {
+                    expect(actual[dim]).toBeCloseTo(expected[dim], 1, text + ' ' + dim);
+                });
+
+                // the moved label is not measured again: it uses the cached box
+                appendSpy.calls.reset();
+                var movedBB = Drawing.bBox(moved.node());
+                expect(appendSpy).not.toHaveBeenCalled();
+                expect(movedBB.left).toBeCloseTo(expected.left + 42.5, 1, text);
+                expect(movedBB.top).toBeCloseTo(expected.top - 215.25, 1, text);
+                expect(movedBB.width).toBeCloseTo(expected.width, 1, text);
+
+                [measured, shifted, moved].forEach(function(g) { g.remove(); });
+            });
+        });
     });
 });
 

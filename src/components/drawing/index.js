@@ -1641,6 +1641,20 @@ drawing.bBox = function (node, inTester, hash) {
                 }
                 return innerBB;
             }
+            // a translate only, as on axis tick labels: shift the cached box.
+            // Labels on an axis that scrolls get a new translate on each draw,
+            // so a cache key with the transform in it misses each time.
+            var translate = TRANSLATE_ONLY.exec(transform);
+            if (translate) {
+                var movedBB = drawing.bBox(innerNode, false, hash);
+                var dx = x + (+translate[1] || 0);
+                var dy = y + (+translate[2] || 0);
+                movedBB.left += dx;
+                movedBB.right += dx;
+                movedBB.top += dy;
+                movedBB.bottom += dy;
+                return movedBB;
+            }
             /*
              * else we have a transform - rather than make a complicated
              * (and error-prone and probably slow) transform parser/calculator,
@@ -1702,6 +1716,9 @@ drawing.bBox = function (node, inTester, hash) {
 
 // capture everything about a node (at least in our usage) that
 // impacts its bounding box, given that bBox clears x, y, and transform
+var NUM = '(-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?)';
+var TRANSLATE_ONLY = new RegExp('^\\s*translate\\(\\s*' + NUM + '(?:\\s*[,\\s]\\s*' + NUM + ')?\\s*\\)\\s*$', 'i');
+
 function nodeHash(node) {
     var inputText = node.getAttribute('data-unformatted');
     if (inputText === null) return;

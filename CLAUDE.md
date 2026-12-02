@@ -17,7 +17,7 @@ This fork is plotly.js 4.3.0 with canvas traces for plots that update often:
 | `heatmapcanvas` trace | heatmaps, spectrograms and waterfalls. It takes every `heatmap` attribute. It replaces `heatmapgl`. | [lib/heatmapcanvas.md](lib/heatmapcanvas.md) |
 | `Plotly.updateCanvas(gd, traceUpdate, layoutUpdate, traces)` | new data arrays, shapes, annotations, and heatmap colors, without the full redraw | both guides |
 | `Plotly.extendCanvas(gd, update, indices, maxPoints)` | appended points or heatmap rows, without the full redraw | both guides |
-| `Plotly.batchCanvas(gd, fn)` | several fast-path calls in one frame, with one repaint | both guides |
+| `Plotly.batchCanvas(gd, fn)` | several fast-path calls in one frame, with one autorange, one axis redraw and one repaint | both guides |
 
 On a figure with a canvas trace, plotly also paints the shapes and annotations that the user cannot edit onto the canvas.
 
@@ -246,6 +246,8 @@ Spectrum line plus a 600-row waterfall in one figure, one spectrum per frame, in
 | 8,192 | 5.8–16 ms | 3.3 ms | 1.4 ms |
 | 32,768 | 13–24 ms | 8.9 ms | 4.7 ms |
 
+The demo spectrum analyzer: spectrum, max hold, a 1,200-row waterfall with a time axis, a channel-power strip, about 30 shapes and 10 annotations, one `batchCanvas` call per frame. Plotly time per frame: about 8 ms before the batched autorange and the tick label cache, about 6.5 ms after. About 2 ms of that goes to layout defaults for the shapes and annotations (about 55 µs for each item), 2 ms to the axis redraw, and 3 ms to the repaint.
+
 If a frame costs much more than these numbers, an update probably falls back. Count the `plotly_update` events, or set a breakpoint in `Plotly.update` and `Plotly.extendTraces`.
 
 ### Known differences from the SVG traces
@@ -308,6 +310,8 @@ The trace folders keep a JavaScript `index.js`, because `tasks/generate_entry_po
 - `cd0._canvasZStale` marks a heatmap `cd0.z` that appends left out of date. Hover uses `makeZView`. Cell labels call `refreshCalcdata`.
 - `cd0._canvasLines` marks lazy scatter calcdata. `materialize` replaces it in `gd.calcdata` for hover and selection.
 - The fast paths call `repaintOrDefer`, not `repaint`, so that `batchCanvas` can merge repaints.
+- In a batch, `updateRanges` only saves the ranges from before the batch. `batchCanvas` calls `flushRanges` at the end, then repaints. So axis ranges inside a batch are the old ones.
+- Tick labels of a scrolling axis get a new `translate` on each draw. `Drawing.bBox` shifts the cached box for a translate-only transform. Without that, each label is cloned and measured on each frame.
 - A fast path that cannot apply an update hands the whole update to `Plotly.update` or `Plotly.extendTraces`. It never applies part of it.
 - New shapes and annotations get their private keys, such as `_extremes`, from the old items at the same index. A fast path that replaces them must compute their autorange again: shapes with `calcAutorange`, annotations with `calcAutorange.fromDrawn` after they draw.
 - A color range change must redraw the colorbar. A bug once dropped this when every trace in the update took the heatmap z path.

@@ -1,0 +1,1 @@
+- Reuse the cached size of a text label whose transform is a translate only in `Drawing.bBox`, so tick labels on a scrolling axis are not measured again on each draw [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]

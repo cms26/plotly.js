@@ -1478,6 +1478,33 @@ describe('Plotly.batchCanvas', () => {
         );
     }
 
+    it('autoranges and redraws the axes once, at the end of the batch', async () => {
+        await Plotly.newPlot(gd, [{ type: 'scattercanvas', x: [0, 1], y: [0, 1], mode: 'lines' }], {
+            width: 400,
+            height: 300
+        });
+        const before = gd._fullLayout.yaxis.range.slice();
+        let inside;
+        await Plotly.batchCanvas(gd, () => {
+            Plotly.extendCanvas(gd, { x: [[2]], y: [[50]] }, [0]);
+            Plotly.updateCanvas(
+                gd,
+                {},
+                { shapes: [{ type: 'line', xref: 'x', yref: 'y', x0: 0, x1: 1, y0: -40, y1: -40 }] }
+            );
+            inside = gd._fullLayout.yaxis.range.slice();
+        });
+        expect(inside).toEqual(before);
+
+        const range = gd._fullLayout.yaxis.range;
+        expect(range[0]).toBeLessThan(-40);
+        expect(range[1]).toBeGreaterThan(50);
+        const ticks = Array.from(gd.querySelectorAll('.ytick text')).map((t) => +t.textContent.replace('\u2212', '-'));
+        expect(Math.min(...ticks)).toBeLessThan(-30);
+        expect(Math.max(...ticks)).toBeGreaterThan(30);
+        expect(gd._canvasBatchRanges).toBeUndefined();
+    });
+
     it('paints once for several fast-path calls', async () => {
         await plot();
         const spy = countRepaints();
