@@ -103,7 +103,7 @@ If `fn` returns a promise, the paint occurs when the promise settles. Batches ca
 
 ### Shapes and annotations in the frame loop
 
-`Plotly.updateCanvas` keeps a shape or annotation that equals the old one at the same index. Its defaults do not run again. Put the items that do not change first in the arrays, and the items that change after them.
+`Plotly.updateCanvas` keeps a shape or annotation that equals an old one, at any index. Its defaults do not run again. A new object with the same content counts as equal, so the app can rebuild the arrays on each frame.
 
 ### Dense lines
 

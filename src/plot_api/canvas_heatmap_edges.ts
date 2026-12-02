@@ -1,6 +1,7 @@
 import Lib from '../lib';
 import { findExtremes } from '../plots/cartesian/autorange';
 import makeBoundArray from '../traces/heatmap/make_bound_array';
+import cachedCalcdata from '../plots/cartesian/cached_calcdata';
 
 /**
  * Compute the cell edges of a canvas heatmap along one axis, as heatmap
@@ -16,7 +17,7 @@ import makeBoundArray from '../traces/heatmap/make_bound_array';
 export default function updateEdges(trace: any, cd0: any, letter: 'x' | 'y', count: number, ax: any): void {
     let coordIn: any = '';
     if (Lib.isArrayOrTypedArray(trace[letter]) && trace[letter + 'type'] !== 'scaled') {
-        coordIn = ax.makeCalcdata(trace, letter);
+        coordIn = cachedCalcdata(trace, ax, letter);
         trace['_' + letter] = coordIn;
     }
     const edges = makeBoundArray(trace, coordIn, trace[letter + '0'], trace['d' + letter], count, ax);

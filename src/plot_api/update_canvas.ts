@@ -292,16 +292,58 @@ function applyLayoutUpdate(gd: GraphDiv, layoutKeys: LayoutArrayKey[], layoutUpd
             axList[j][stash] = [];
         }
 
-        // An item equal to the old item at the same index keeps its full item:
-        // its defaults are the same. Their autorange and drawing still run.
+        // An item equal to an old item keeps the old full item: its defaults
+        // are the same. Try the old item at the same index first, then any
+        // old item with the same content, so that items that shift in the
+        // array are kept too. Their autorange and drawing still run.
+        const used = new Set<number>();
+        let byContent: Map<string, number[]> | null = null;
+        const contentKey = (item: any) => {
+            try {
+                return JSON.stringify(item);
+            } catch (e) {
+                return undefined;
+            }
+        };
+        const isOld = (j: number) => {
+            const old = prevOut[j];
+            return old && old._index === j && old._input === prevIn[j];
+        };
         fullLayout._reuseItem = (name: string, index: number, itemIn: any) => {
-            if (name !== key || index >= prevIn.length) return;
-            const old = prevOut[index];
-            if (!old || old._index !== index || old._input !== prevIn[index]) return;
-            if (!Lib.isPlainObject(itemIn) || !sameInput(itemIn, prevIn[index])) return;
+            if (name !== key || !Lib.isPlainObject(itemIn) || !prevIn.length) return;
+            let from = -1;
+            if (index < prevIn.length && !used.has(index) && isOld(index) && sameInput(itemIn, prevIn[index])) {
+                from = index;
+            } else {
+                if (!byContent) {
+                    byContent = new Map();
+                    for (let j = 0; j < prevIn.length; j++) {
+                        if (!isOld(j)) continue;
+                        const k = contentKey(prevIn[j]);
+                        if (k === undefined) continue;
+                        const list = byContent.get(k);
+                        if (list) list.push(j);
+                        else byContent.set(k, [j]);
+                    }
+                }
+                const k = contentKey(itemIn);
+                const list = k === undefined ? undefined : byContent.get(k);
+                if (list) {
+                    for (const j of list) {
+                        if (!used.has(j) && sameInput(itemIn, prevIn[j])) {
+                            from = j;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (from === -1) return;
+            used.add(from);
+            const old = prevOut[from];
+            old._index = index;
             old._input = itemIn;
             for (let j = 0; j < axList.length; j++) {
-                if (oldIndices[j].indexOf(index) !== -1) axList[j][stash].push(index);
+                if (oldIndices[j].indexOf(from) !== -1) axList[j][stash].push(index);
             }
             return old;
         };
@@ -433,8 +475,14 @@ function applyRanges(gd: GraphDiv, before: Record<string, number[]>): void {
     }
 
     if (changed.length) {
-        Axes.draw(gd, changed, { skipTitle: true });
-        Axes.redrawComponents(gd, changed);
+        // lets Plots.autoMargin skip doAutoMargin when an axis pushes the same margin
+        gd._canvasAxisDraw = true;
+        try {
+            Axes.draw(gd, changed, { skipTitle: true });
+            Axes.redrawComponents(gd, changed);
+        } finally {
+            gd._canvasAxisDraw = false;
+        }
     }
 }
 

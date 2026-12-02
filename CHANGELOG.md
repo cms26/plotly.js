@@ -21,7 +21,9 @@ These changes are on the cms26 fork only. At a release, the build generates this
 - `Plotly.batchCanvas(gd, fn)`: one canvas paint for all fast-path calls in `fn`.
 
 ### Performance
-- `Plotly.updateCanvas` keeps the full item of a shape or annotation that equals the old item at the same index, and skips its defaults.
+- `Plotly.updateCanvas` keeps the full item of a shape or annotation that equals an old item, at any index, and skips its defaults.
+- An axis redraw from a canvas fast path skips `doAutoMargin` when the axis pushes the same margin as before.
+- The `heatmapcanvas` fast paths convert only the new values of a sliding `x` or `y` array.
 - `heatmapcanvas` draws rows with uneven edges, as from a time axis with jitter, as a few runs, not one `drawImage` for each row.
 - Lines-only `scattercanvas` traces convert only the new points of a sliding window, as after `Plotly.extendCanvas` on a date axis.
 - Axes check the tick label overflow once after they place the labels. Before, they checked every label once for each label.

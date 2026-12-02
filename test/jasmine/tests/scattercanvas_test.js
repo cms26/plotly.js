@@ -1156,6 +1156,18 @@ describe('Plotly.updateCanvas', () => {
         expect(gd._fullLayout.yaxis._shapeIndices).toEqual([0, 1]);
         expect(gd._fullLayout.yaxis.range[0]).toBeLessThan(-60);
         expect(gd._fullLayout._reuseItem).toBeUndefined();
+
+        // a new item at the front: the old items shift, and keep their full items
+        const kept = gd._fullLayout.shapes.slice();
+        const paper = { type: 'rect', xref: 'paper', yref: 'paper', x0: 0, x1: 0.1, y0: 0, y1: 0.1 };
+        await Plotly.updateCanvas(gd, {}, { shapes: [paper, { ...band(), y0: -60 }, band()] });
+        const shapes = gd._fullLayout.shapes;
+        expect(shapes[1]).toBe(kept[0]);
+        expect(shapes[2]).toBe(kept[1]);
+        expect(shapes.map((sh) => sh._index)).toEqual([0, 1, 2]);
+        expect(shapes[1]._input).toBe(gd.layout.shapes[1]);
+        expect(gd._fullLayout.yaxis._shapeIndices).toEqual([1, 2]);
+        expect(gd._fullLayout.yaxis.range[0]).toBeLessThan(-60);
         expect(fallbacks()).toBe(0);
     });
 
@@ -1513,6 +1525,30 @@ describe('Plotly.batchCanvas', () => {
             pixelLayout({ yaxis2: { range: [-1, 10] } })
         );
     }
+
+    it('skips doAutoMargin when a fast-path axis redraw pushes the same margin', async () => {
+        const Plots = require('../../../src/plots/plots');
+        await Plotly.newPlot(gd, [{ type: 'scattercanvas', y: [0, 10], mode: 'lines' }], {
+            width: 400,
+            height: 300,
+            margin: { l: 10 },
+            yaxis: { automargin: true }
+        });
+        // one fast-path frame, so that the margins are known to match their pushes
+        await Plotly.updateCanvas(gd, { y: [[0, 11]] }, {}, [0]);
+        const spy = spyOn(Plots, 'doAutoMargin').and.callThrough();
+
+        // labels of the same width: the margins cannot change
+        await Plotly.updateCanvas(gd, { y: [[0, 12]] }, {}, [0]);
+        expect(spy).not.toHaveBeenCalled();
+        const left = gd._fullLayout._size.l;
+
+        // much wider labels: the margin grows
+        await Plotly.updateCanvas(gd, { y: [[0, 123456789]] }, {}, [0]);
+        expect(spy).toHaveBeenCalled();
+        expect(gd._fullLayout._size.l).toBeGreaterThan(left);
+        expect(gd._canvasAxisDraw).toBe(false);
+    });
 
     it('autoranges and redraws the axes once, at the end of the batch', async () => {
         await Plotly.newPlot(gd, [{ type: 'scattercanvas', x: [0, 1], y: [0, 1], mode: 'lines' }], {

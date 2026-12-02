@@ -1634,6 +1634,7 @@ plots.autoMargin = function(gd, id, o) {
     var pushMarginIds = fullLayout._pushmarginIds;
 
     if(margin.autoexpand !== false) {
+        var before = pushMargin[id];
         if(!o) {
             delete pushMargin[id];
             delete pushMarginIds[id];
@@ -1676,11 +1677,51 @@ plots.autoMargin = function(gd, id, o) {
             pushMarginIds[id] = 1;
         }
 
+        // the same push as before, and no other push since the last
+        // doAutoMargin: the margins cannot change. Axes that the canvas fast
+        // paths redraw on each frame, as on a scrolling time axis, push the
+        // same margin each time. Only those redraws skip doAutoMargin.
+        if(samePush(before, pushMargin[id])) {
+            if(gd._canvasAxisDraw && marginsUpToDate.has(fullLayout) && !fullLayout._replotting) {
+                // doAutoMargin ends with refineTicks. The axis that pushed has
+                // checked its own labels. Inside labels of other axes can
+                // depend on it.
+                if(hasInsideTickLabels(gd)) refineTicks(gd);
+                return;
+            }
+        } else {
+            marginsUpToDate.delete(fullLayout);
+        }
+
         if(!fullLayout._replotting) {
             return plots.doAutoMargin(gd);
         }
     }
 };
+
+// the full layouts whose margins match their pushes. A WeakSet, not a
+// private key, because a new full layout must not inherit the mark.
+var marginsUpToDate = new WeakSet();
+
+function hasInsideTickLabels(gd) {
+    var axList = axisIDs.list(gd, '', true);
+    for(var i = 0; i < axList.length; i++) {
+        if((axList[i].ticklabelposition || '').indexOf('inside') !== -1) return true;
+    }
+    return false;
+}
+
+function samePush(a, b) {
+    if(a === b) return true;
+    if(!a || !b) return false;
+    var sides = ['l', 'r', 'b', 't'];
+    for(var i = 0; i < 4; i++) {
+        var pa = a[sides[i]];
+        var pb = b[sides[i]];
+        if(pa.val !== pb.val || pa.size !== pb.size) return false;
+    }
+    return true;
+}
 
 function needsRedrawForShift(gd) {
     if('_redrawFromAutoMarginCount' in gd._fullLayout) {
@@ -1856,6 +1897,8 @@ plots.doAutoMargin = function(gd) {
             fullLayout._size = oldMargins;
             Lib.warn('Too many auto-margin redraws.');
         }
+    } else if(!fullLayout._replotting) {
+        marginsUpToDate.add(fullLayout);
     }
 
     refineTicks(gd);
