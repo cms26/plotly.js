@@ -12,6 +12,7 @@ import colorscaleCalc from '../components/colorscale/calc';
 import annotationsAutorange from '../components/annotations/calc_autorange';
 import updateEdges from './canvas_heatmap_edges';
 import { rebuildTexture, recolorTexture, textureRange } from '../plots/cartesian/canvas_layer/draw_heatmap';
+import { isEmptyZ } from '../traces/heatmapcanvas/calc';
 import { canUseLazy, lazyCalc } from '../traces/scattercanvas/lazy';
 import { BADNUM } from '../constants/numerical';
 import type { GraphDiv } from '../types/core/graph-div.internal';
@@ -265,7 +266,9 @@ function applyTraceUpdate(gd: GraphDiv, plan: TracePlan[]): boolean {
             const attributes = fullTrace._module.attributes;
             const coerce = (attr: string, dflt?: unknown) => Lib.coerce(traceIn, fullTrace, attributes, attr, dflt);
             if (isHeatmapTrace(fullTrace)) {
-                if (!handleXYZDefaults(traceIn, fullTrace, coerce, fullLayout)) return false;
+                // an empty z is valid: the trace stays visible with no cells,
+                // as its defaults keep it (see heatmapcanvas/defaults.ts)
+                if (!handleXYZDefaults(traceIn, fullTrace, coerce, fullLayout) && !isEmptyZ(fullTrace)) return false;
             } else {
                 // empty arrays are valid: the trace stays visible with no points,
                 // as its defaults keep it (see scattercanvas/defaults.ts)

@@ -1,2 +1,3 @@
 - Check the tick label overflow of an axis once after the labels are placed, not once for each label [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
 - Keep `scattercanvas` traces that empty or get their first points on the canvas fast paths. A trace with an empty `x` or `y` array stays visible with no points [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]
+- Keep `heatmapcanvas` traces that are cleared or get their first rows on the canvas fast paths. A trace with an empty `z` array stays visible with no cells [[#XXXX](https://github.com/plotly/plotly.js/pull/XXXX)]

@@ -1,4 +1,5 @@
 import Lib from '../lib';
+import { isEmptyZ } from '../traces/heatmapcanvas/calc';
 import Registry from '../registry';
 import AxesModule from '../plots/cartesian/axes';
 import PlotSchema from './plot_schema';
@@ -82,7 +83,7 @@ function planHeatmap(
     const colKey = trace.transpose ? 'y' : 'x';
     const input = trace._input;
 
-    if (!update.z || Lib.isArray1D(trace.z) || trace.connectgaps) return null;
+    if (!update.z || (!isEmptyZ(trace) && Lib.isArray1D(trace.z)) || trace.connectgaps) return null;
     if (trace.xperiod || trace.yperiod) return null;
     if (update[colKey]) return null;
     // a row coordinate array must grow with the rows
@@ -122,6 +123,24 @@ function applyHeatmap(gd: GraphDiv, plan: HeatmapPlan): boolean {
     const ya = Axes.getFromId(gd, trace.yaxis);
     const rowKey = trace.transpose ? 'x' : 'y';
     const rowAx = trace.transpose ? xa : ya;
+
+    // An empty waterfall has no column edges for a texture to take rows:
+    // take its first rows with a heatmap calc of this trace, and a new texture
+    if (isEmptyZ(trace)) {
+        for (const key in plan.inserts) {
+            const arr = concatTrim(input[key], plan.inserts[key], plan.max);
+            input[key] = arr;
+            trace[key] = arr;
+        }
+        const before = colorRange(trace);
+        trace._extremes = {};
+        const cd = trace._module.calc(gd, trace);
+        if (!cd[0].t) cd[0].t = {};
+        cd[0].trace = trace;
+        (gd.calcdata as any)[plan.index] = cd;
+        rebuildTexture(trace, cd[0], xa, ya, plan.max || trace.z.length * 2);
+        return colorRange(trace) !== before;
+    }
 
     // the texture must match the data before the rows go in
     const state = getTexture(trace, cd0, xa, ya);

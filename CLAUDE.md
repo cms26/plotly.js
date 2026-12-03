@@ -185,6 +185,7 @@ Change `type` only. Keep every other attribute, so that the screenshots stay com
 | `Plotly.restyle(gd, {colorscale: name})` from a colormap control | `Plotly.updateCanvas(gd, {colorscale: [name]}, {}, [0])` |
 | a spectrum update and a waterfall append in one frame | both calls inside `Plotly.batchCanvas`, as shown below |
 | `Plotly.react` that removes a trace while it has no points, or adds it back | keep the trace in the figure, and send empty arrays: `Plotly.updateCanvas(gd, {x: [[]], y: [[]]}, {}, [i])` |
+| `Plotly.react` or `Plotly.restyle` that clears a waterfall | `Plotly.updateCanvas(gd, {z: [[]]}, {}, [i])`, then append rows with `extendCanvas` as before |
 
 Keep style changes, titles and axis settings on `Plotly.update` or `Plotly.relayout`. Do not mix them into the frame loop, because they make the call fall back.
 
@@ -233,7 +234,7 @@ These need no change to the fork. Each one was measured in the demo spectrum ana
 - **Send one `batchCanvas` call per display frame.** If data arrives faster, keep the latest spectrum and merge the waterfall rows (next item). Send them from `requestAnimationFrame`.
 - **Cap the waterfall rows at a few per pixel.** A 330-pixel waterfall cannot show 7,200 rows. Keep about 1,200 rows: merge the spectra that arrive within one row interval into one row, with the peak of each bin. A 120 s window at 60 frames per second then needs 1,200 rows, not 7,200, and the texture stays small.
 - **Keep a time window, not a row count** (see "Spectrogram and waterfall setup").
-- **Keep traces that come and go in the figure, with empty arrays while they have no points.** A `scattercanvas` trace that empties or gets points again stays on the fast path, in the same call as the other traces. Do not remove and add the trace, and do not split the call for it: each costs a full redraw. Remove old workarounds that do this. An empty trace keeps its legend item; report that to the user (see "Known differences").
+- **Keep traces that come and go in the figure, with empty arrays while they have no points.** A `scattercanvas` trace that empties or gets points again, or a `heatmapcanvas` waterfall that is cleared and gets rows again, stays on the fast path, in the same call as the other traces. Do not remove and add the trace, and do not split the call for it: each costs a full redraw. Remove old workarounds that do this. An empty trace keeps its legend item; report that to the user (see "Known differences").
 - **Keep the shapes and annotations that do not change equal from frame to frame.** `updateCanvas` keeps the full item of an item that equals an old item, at any index, and skips its defaults (about 55 µs for each item). A new object with the same content counts as equal. A value that changes a little on each frame, such as a marker position, makes the item new.
 - **Send fewer shapes and annotations per frame.** Each changed item costs its defaults, and each annotation costs a text layout. Update markers that move only when their value changes.
 - **Use line shapes with `label` for labels in data coordinates on a scrolling axis.** Annotations pad the autorange by their text size.
@@ -293,6 +294,8 @@ If a frame costs much more than these numbers, an update probably falls back. Co
 - After a fast-path update, a lines-only `scattercanvas` trace keeps its coordinate arrays, not one calcdata item per point. Hover and selection build the full calcdata when they need it. Code that reads `gd.calcdata` directly must not expect one item per point.
 - Range-slider previews do not show canvas traces.
 - A `scattercanvas` trace with an empty `x` or `y` array stays visible, with no points, and keeps its legend item. In `scatter` and `scattergl`, it is hidden. This keeps a trace that empties and gets points again on the fast paths.
+- A `heatmapcanvas` trace with an empty `z` array stays visible, with no cells, and keeps its colorbar. In `heatmap`, it is hidden. With `zauto`, its color range is -0.5 to 0.5 until it has values.
+- When every trace on an autoranged axis is empty after a fast-path update, the axis keeps its last range. A full redraw shows the default range.
 
 ## Step 7: verify
 
@@ -343,6 +346,7 @@ The trace folders keep a JavaScript `index.js`, because `tasks/generate_entry_po
 - `cd0._canvasZStale` marks a heatmap `cd0.z` that appends left out of date. Hover uses `makeZView`. Cell labels call `refreshCalcdata`.
 - `cd0._canvasLines` marks lazy scatter calcdata. `materialize` replaces it in `gd.calcdata` for hover and selection.
 - A `scattercanvas` trace with an empty array has `visible: true` and `_length: 0` (`defaults.ts`). Only a trace with no `x` and no `y` gets `visible: false`: `handleXYDefaults` sets `_length` only when an array is there. Its calcdata is one `{x: BADNUM, y: BADNUM}` item, from `plots.doCalcdata`, `recalcTraces` or `materialize`. `applyTraceUpdate` takes a length of 0 as valid for these traces.
+- A `heatmapcanvas` trace with an empty `z` array keeps `visible: true` (`heatmapcanvas/defaults.ts` runs the heatmap defaults with a one-cell stand-in `z`, then puts the empty array back). `heatmapcanvas/calc.ts` gives it empty `_extremes`, the color range of no values, and a calcdata item with empty `x`, `y` and `z`, and no texture. `extendCanvas` takes the first rows of an empty trace with a heatmap calc of that trace and a new texture, because an empty trace has no column edges. Use `isEmptyZ` to test for it.
 - The fast paths call `repaintOrDefer`, not `repaint`, so that `batchCanvas` can merge repaints.
 - In a batch, `updateRanges` only saves the ranges from before the batch. `batchCanvas` calls `flushRanges` at the end, then repaints. So axis ranges inside a batch are the old ones.
 - Tick labels of a scrolling axis get a new `translate` on each draw. `Drawing.bBox` shifts the cached box for a translate-only transform. Without that, each label is cloned and measured on each frame.

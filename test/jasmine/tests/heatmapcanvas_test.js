@@ -925,7 +925,14 @@ describe('heatmapcanvas mip levels', () => {
         canvasLayer.flush(gd);
         expect(levelOf(2).dirtyCount).toBe(0);
         expect(levelOf(2).allDirty).toBe(false);
-        expect(hotPixelsAt(3000)).withContext('zoomed carrier ' + state().mips.map((m) => m.factor + ':' + m.dirtyCount).join(',')).toBeGreaterThan(0);
+        expect(hotPixelsAt(3000))
+            .withContext(
+                'zoomed carrier ' +
+                    state()
+                        .mips.map((m) => m.factor + ':' + m.dirtyCount)
+                        .join(',')
+            )
+            .toBeGreaterThan(0);
 
         // a color change while zoomed in, then zoom out: that level gets the new colors
         await Plotly.updateCanvas(
@@ -1064,5 +1071,146 @@ describe('heatmapcanvas row runs', () => {
         }
         Plotly.purge(gd);
         destroyGraphDiv();
+    });
+});
+
+describe('heatmapcanvas traces that empty and refill', () => {
+    let gd;
+
+    beforeEach(() => {
+        gd = createGraphDiv();
+    });
+
+    afterEach(() => {
+        Plotly.purge(gd);
+        destroyGraphDiv();
+    });
+
+    function spyFallback() {
+        const call = Registry.call;
+        const spy = spyOn(Registry, 'call').and.callFake(function () {
+            return call.apply(Registry, arguments);
+        });
+        return () => spy.calls.allArgs().filter((args) => args[0] === 'update' || args[0] === 'extendTraces').length;
+    }
+
+    const scale = [
+        [0, 'blue'],
+        [1, 'red']
+    ];
+    // a spectrum line above a waterfall that starts empty
+    function figure(z) {
+        return [
+            { type: 'scattercanvas', mode: 'lines', x: [0, 1, 2], y: [1, 2, 1], yaxis: 'y2' },
+            { type: 'heatmapcanvas', z, zmin: 0, zmax: 10, colorscale: scale }
+        ];
+    }
+    const figLayout = () =>
+        layout({
+            yaxis: { domain: [0, 0.6], autorange: true },
+            yaxis2: { domain: [0.7, 1] },
+            xaxis: { autorange: true }
+        });
+
+    const isRed = (c) => c[0] > 200 && c[1] < 80 && c[2] < 80 && c[3] > 200;
+    const isBlue = (c) => c[2] > 200 && c[0] < 80 && c[1] < 80 && c[3] > 200;
+
+    it('keeps a trace with an empty z visible, with the heatmap defaults', () => {
+        const out = (traceIn) => {
+            const gdLike = { data: [Object.assign({ type: 'heatmapcanvas' }, traceIn)], layout: {} };
+            supplyAllDefaults(gdLike);
+            return gdLike._fullData[0];
+        };
+        const empty = out({ z: [], colorscale: scale });
+        expect(empty.visible).toBe(true);
+        expect(empty.z).toEqual([]);
+        expect(empty.colorscale).toEqual([
+            [0, 'blue'],
+            [1, 'red']
+        ]);
+        expect(empty.xgap).toBe(0);
+        expect(empty.hoverongaps).toBe(true);
+        expect(empty.showscale).toBe(true);
+        expect(out({}).visible).toBe(false);
+    });
+
+    it('plots an empty waterfall, then appends its first rows on the fast path', async () => {
+        await Plotly.newPlot(gd, figure([]), figLayout());
+        expect(gd._fullData[1].visible).toBe(true);
+        expect(gd.querySelector('.colorbar')).not.toBeNull();
+        const fallbacks = spyFallback();
+
+        await Plotly.extendCanvas(gd, { z: [[[10, 10, 10]]] }, [1], 50);
+        await Plotly.extendCanvas(gd, { z: [[[0, 0, 0]]] }, [1], 50);
+        expect(fallbacks()).toBe(0);
+        expect(gd._fullData[1].z.length).toBe(2);
+        expect(isRed(dataPixel(gd, 1, 0))).toBe(true);
+        expect(isBlue(dataPixel(gd, 1, 1))).toBe(true);
+    });
+
+    it('empties and refills a waterfall on the fast path, in one batch with the spectrum', async () => {
+        await Plotly.newPlot(gd, figure([[10, 10, 10]]), figLayout());
+        const fallbacks = spyFallback();
+
+        await Plotly.batchCanvas(gd, () => {
+            Plotly.updateCanvas(gd, { y: [[2, 1, 2]] }, {}, [0]);
+            Plotly.updateCanvas(gd, { z: [[]] }, {}, [1]);
+        });
+        expect(fallbacks()).toBe(0);
+        expect(gd._fullData[1].visible).toBe(true);
+        expect(isRed(dataPixel(gd, 1, 0))).toBe(false);
+
+        await Plotly.batchCanvas(gd, () => {
+            Plotly.updateCanvas(gd, { y: [[1, 1, 1]] }, {}, [0]);
+            Plotly.updateCanvas(gd, { z: [[[0, 0, 0]]] }, {}, [1]);
+        });
+        expect(fallbacks()).toBe(0);
+        expect(isBlue(dataPixel(gd, 1, 0))).toBe(true);
+    });
+
+    it('updates the colorbar of a zauto waterfall that empties and refills', async () => {
+        await Plotly.newPlot(gd, [{ type: 'heatmapcanvas', z: [] }], layout());
+        expect([gd._fullData[0].zmin, gd._fullData[0].zmax]).toEqual([-0.5, 0.5]);
+        const fallbacks = spyFallback();
+
+        await Plotly.updateCanvas(
+            gd,
+            {
+                z: [
+                    [
+                        [1, 2],
+                        [3, 40]
+                    ]
+                ]
+            },
+            {},
+            [0]
+        );
+        expect(fallbacks()).toBe(0);
+        expect([gd._fullData[0].zmin, gd._fullData[0].zmax]).toEqual([1, 40]);
+        const ticks = Array.from(gd.querySelectorAll('.colorbar .cbaxis text')).map((t) => +t.textContent);
+        expect(Math.max(...ticks)).toBeGreaterThan(20);
+    });
+
+    it('hovers nothing on an empty waterfall', async () => {
+        await Plotly.newPlot(gd, figure([]), Lib.extendDeep(figLayout(), { hovermode: 'closest' }));
+        Plotly.Fx.hover(gd, { xval: 1, yval: 0 }, 'xy');
+        expect((gd._hoverdata || []).filter((d) => d.curveNumber === 1).length).toBe(0);
+    });
+
+    it('matches a fresh plot of the same data after it empties and refills', async () => {
+        await Plotly.newPlot(gd, figure([[10, 5, 0]]), figLayout());
+        await Plotly.updateCanvas(gd, { z: [[]] }, {}, [1]);
+        await Plotly.extendCanvas(gd, { z: [[[0, 5, 10]]] }, [1], 50);
+        canvasLayer.flush(gd);
+        const after = gd.querySelector('canvas.canvas-layer').toDataURL();
+
+        const gd2 = createGraphDiv();
+        await Plotly.newPlot(gd2, figure([[0, 5, 10]]), figLayout());
+        canvasLayer.flush(gd2);
+        expect(gd2.querySelector('canvas.canvas-layer').toDataURL()).toBe(after);
+        expect(gd2._fullLayout.yaxis.range).toEqual(gd._fullLayout.yaxis.range);
+        Plotly.purge(gd2);
+        gd2.remove();
     });
 });

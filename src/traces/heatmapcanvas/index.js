@@ -10,8 +10,8 @@ module.exports = {
     categories: ['cartesian', 'canvas', '2dMap', 'showLegend'],
 
     attributes: require('./attributes').default,
-    supplyDefaults: heatmap.supplyDefaults,
-    calc: heatmap.calc,
+    supplyDefaults: require('./defaults').default,
+    calc: require('./calc').default,
     plot: require('./plot').default,
     colorbar: heatmap.colorbar,
     style: (gd) => canvasLayer.requestRepaint(gd),

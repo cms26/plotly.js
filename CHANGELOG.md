@@ -38,6 +38,7 @@ These changes are on the cms26 fork only. At a release, the build generates this
 - `heatmapcanvas` recolors from a `Float32Array` of values, keeps rows in a ring buffer, and hovers without a `cd0.z` rebuild.
 
 ### Fixed
+- A `heatmapcanvas` waterfall that is cleared, or gets its first rows, stays on the `Plotly.updateCanvas` and `Plotly.extendCanvas` fast paths. A trace with an empty `z` array now stays visible with no cells and keeps its colorbar.
 - A `scattercanvas` trace that loses all of its points, or gets its first points, stays on the `Plotly.updateCanvas` and `Plotly.extendCanvas` fast paths. Before, each change took a full redraw, and so did the other traces in the same call. A trace with an empty `x` or `y` array now stays visible with no points and keeps its legend item.
 - `Plotly.extendCanvas` grows a `heatmapcanvas` texture by half or more. Before, a `maxPoints` that rose by one on each call rebuilt the texture on each call.
 - `Plotly.updateCanvas` with new annotations autoranges from them. Before, each new annotation kept the autorange extremes of the old annotation at the same index, because `handleArrayContainerDefaults` relinks private keys.

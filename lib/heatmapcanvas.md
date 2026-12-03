@@ -84,6 +84,12 @@ Data that the server downsampled to the plot width draws from the full texture.
 
 `extendCanvas` also appends points to `scattercanvas` traces. That replaces `Plotly.extendTraces` for streaming lines.
 
+### A waterfall that empties and gets rows again
+
+A trace whose `z` is an empty array stays visible, with no cells. It keeps its colorbar and its legend item, and stays out of autorange and hover. With `zauto`, its color range is -0.5 to 0.5 until it has values. So a waterfall can start empty, be cleared with `Plotly.updateCanvas(gd, {z: [[]]}, {}, [i])`, and get rows again with `extendCanvas` or `updateCanvas`, all on the fast path. A trace with no `z` at all is hidden, as in `heatmap`.
+
+When every trace on an autoranged axis is empty after a fast-path update, the axis keeps its last range. A full redraw shows the default range instead.
+
 ### Whole matrix per frame
 
 Use `Plotly.updateCanvas(gd, {z: [newZ]}, {}, [0])`. It skips heatmap calc. It writes the new values into the texture, updates the cell edges, and repaints. A 1024 × 1500 matrix takes about 25 ms, against about 100 ms with `Plotly.react`. Use `extendCanvas` when the data arrives as rows.
@@ -147,6 +153,7 @@ Hover reads the hovered cell straight from the `z` rows of the trace. It does no
 - With more columns than device pixels, each pixel shows the peak of its columns, not one sampled column.
 - The fast paths emit no `plotly_afterplot`, `plotly_restyle` or `plotly_update` events.
 - Range-slider previews do not show canvas traces.
+- A trace with an empty `z` array stays visible, with its colorbar. In `heatmap`, it is hidden.
 
 ## Verify the conversion
 
