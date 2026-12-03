@@ -24,7 +24,12 @@ export default function supplyDefaults(traceIn: any, traceOut: any, defaultColor
     const coerce = (attr: string, dflt?: unknown) => Lib.coerce(traceIn, traceOut, attributes, attr, dflt);
 
     const len = handleXYDefaults(traceIn, traceOut, layout, coerce);
-    if (!len) traceOut.visible = false;
+    // An empty x or y array keeps the trace visible, with no points: it keeps
+    // its legend item and paints nothing. A live trace that empties and gets
+    // points again then stays on the canvas fast paths. A trace with no x and
+    // no y at all is hidden, as in scatter (handleXYDefaults sets _length to 0
+    // only when an array is there).
+    if (!len && traceOut._length !== 0) traceOut.visible = false;
     if (!traceOut.visible) return;
 
     handlePeriodDefaults(traceIn, traceOut, layout, coerce);

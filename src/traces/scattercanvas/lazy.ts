@@ -1,4 +1,5 @@
 import Registry from '../../registry';
+import { BADNUM } from '../../constants/numerical';
 import subTypes from '../scatter/subtypes';
 import { calcAxisExpansion, setFirstScatter } from '../scatter/calc';
 import { getFromId } from '../../plots/cartesian/axis_ids';
@@ -65,7 +66,9 @@ export function materialize(cd: any[]): any[] {
 
     const gd: GraphDiv = cd0._gd;
     const trace = cd0.trace;
-    const full = trace._module.calc(gd, trace);
+    let full = trace._module.calc(gd, trace);
+    // a trace with no points: one empty item, as plots.doCalcdata makes
+    if (!Array.isArray(full) || !full[0]) full = [{ x: BADNUM, y: BADNUM }];
     full[0].trace = trace;
     if (!full[0].t) full[0].t = {};
     (gd.calcdata as any)[trace.index] = full;

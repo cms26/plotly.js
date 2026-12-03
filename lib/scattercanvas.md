@@ -111,6 +111,12 @@ A line with more than two points per pixel column draws the first, last, lowest 
 
 Data that the server downsampled to the plot width is not dense, so it draws every point.
 
+### Traces that empty and get points again
+
+A trace whose `x` or `y` is an empty array stays visible, with no points. It keeps its legend item, paints nothing, and stays out of autorange and hover. So a trace that loses all of its points, or gets its first points, stays on the fast path, with `updateCanvas` or `extendCanvas`. The other traces in the same call stay on the fast path too.
+
+A trace with no `x` and no `y` at all is hidden, as in `scatter`.
+
 ### Lines-only traces and `gd.calcdata`
 
 After a fast-path update, a trace with `mode: 'lines'`, no error bars and no `selectedpoints` keeps its coordinate arrays, not one calcdata item per point. Hover and selection build the full calcdata when they need it. Code that reads `gd.calcdata[i]` must not expect one item per point.
@@ -119,7 +125,7 @@ After a fast-path update, a trace with `mode: 'lines'`, no error bars and no `se
 
 | Update | Fast path |
 |---|---|
-| `x`, `y` | yes, including a new length |
+| `x`, `y` | yes, including a new length and an empty array |
 | other data arrays that are arrays already, such as `text`, `customdata`, `marker.color` and `marker.size` as arrays | yes |
 | an attribute that switches between a scalar and an array | no |
 | style attributes, such as `line.color`, `mode` and `fill` | no |
@@ -155,6 +161,7 @@ Canvas text supports `<br>`, `<b>`/`<strong>` and `<i>`/`<em>`. It ignores other
 - A dense line draws four points per pixel column. See "Dense lines".
 - `updateCanvas` emits no `plotly_afterplot` or `plotly_update` events. If the app listens to these events after each data update, call the listener code directly.
 - Range-slider previews do not show `scattercanvas` traces.
+- A trace with an empty `x` or `y` array stays visible and keeps its legend item. In `scatter` and `scattergl`, it is hidden and has no legend item.
 - Hover on fills (`hoveron: 'fills'`) is not available. Hover always targets points, as in `scattergl`.
 - When a trace has no explicit `mode`, `Plotly.updateCanvas` keeps the mode from the first draw. A full redraw switches to `lines+markers` when the trace has fewer than 20 points. Set `mode` explicitly if the point count can drop below 20.
 

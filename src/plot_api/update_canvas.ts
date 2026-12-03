@@ -264,10 +264,14 @@ function applyTraceUpdate(gd: GraphDiv, plan: TracePlan[]): boolean {
         if (touchesXY) {
             const attributes = fullTrace._module.attributes;
             const coerce = (attr: string, dflt?: unknown) => Lib.coerce(traceIn, fullTrace, attributes, attr, dflt);
-            const valid = isHeatmapTrace(fullTrace)
-                ? handleXYZDefaults(traceIn, fullTrace, coerce, fullLayout)
-                : handleXYDefaults(traceIn, fullTrace, fullLayout, coerce);
-            if (!valid) return false;
+            if (isHeatmapTrace(fullTrace)) {
+                if (!handleXYZDefaults(traceIn, fullTrace, coerce, fullLayout)) return false;
+            } else {
+                // empty arrays are valid: the trace stays visible with no points,
+                // as its defaults keep it (see scattercanvas/defaults.ts)
+                const len = handleXYDefaults(traceIn, fullTrace, fullLayout, coerce);
+                if (!len && fullTrace._length !== 0) return false;
+            }
         }
     }
     return true;

@@ -137,7 +137,13 @@ describe('scattercanvas defaults', () => {
     });
 
     it('hides a trace without data', () => {
-        expect(fullTrace({ y: [] }).visible).toBe(false);
+        expect(fullTrace({}).visible).toBe(false);
+    });
+
+    it('keeps a trace with an empty array visible, with no points', () => {
+        const trace = fullTrace({ y: [] });
+        expect(trace.visible).toBe(true);
+        expect(trace._length).toBe(0);
     });
 
     it('always hovers on points', () => {
@@ -1472,14 +1478,15 @@ describe('Plotly.updateCanvas', () => {
         expect(fallbacks()).toBe(1);
     });
 
-    it('hands an emptied trace to Plotly.update', async () => {
+    it('keeps an emptied trace on the fast path', async () => {
         await Plotly.newPlot(gd, [{ type: 'scattercanvas', y: [0, 1, 0] }]);
         const fallbacks = spyFallback();
 
         await Plotly.updateCanvas(gd, { y: [[]] }, {}, [0]);
 
-        expect(fallbacks()).toBe(1);
-        expect(gd._fullData[0].visible).toBe(false);
+        expect(fallbacks()).toBe(0);
+        expect(gd._fullData[0].visible).toBe(true);
+        expect(gd._fullData[0]._length).toBe(0);
     });
 
     it('works with a graph div id', async () => {
@@ -1912,5 +1919,139 @@ describe('scattercanvas coordinate cache', () => {
         trace.x = [4, 5];
         trace._length = 2;
         expect(cachedCalcdata(trace, ax, 'x')).toEqual([8, 10]);
+    });
+});
+
+describe('scattercanvas traces that empty and refill', () => {
+    let gd;
+
+    beforeEach(() => {
+        gd = createGraphDiv();
+    });
+
+    afterEach(() => {
+        Plotly.purge(gd);
+        destroyGraphDiv();
+    });
+
+    function spyFallback() {
+        const call = Registry.call;
+        const spy = spyOn(Registry, 'call').and.callFake(function () {
+            return call.apply(Registry, arguments);
+        });
+        return () => spy.calls.allArgs().filter((args) => args[0] === 'update' || args[0] === 'extendTraces').length;
+    }
+
+    // a live line, and marker traces for categories that come and go
+    function figure() {
+        return [
+            { type: 'scattercanvas', mode: 'lines', x: [0, 10], y: [5, 5], name: 'line', line: { color: 'black' } },
+            { type: 'scattercanvas', mode: 'markers', x: [], y: [], name: 'A', marker: { color: 'red', size: 14 } },
+            {
+                type: 'scattercanvas',
+                mode: 'markers',
+                x: [1, 2],
+                y: [3, 4],
+                name: 'B',
+                marker: { color: 'blue', size: 14 }
+            }
+        ];
+    }
+    const layout = () => pixelLayout({ showlegend: true });
+
+    function isRed(c) {
+        return c[0] > 200 && c[1] < 80 && c[2] < 80 && c[3] > 200;
+    }
+    function isBlue(c) {
+        return c[2] > 200 && c[0] < 80 && c[1] < 80 && c[3] > 200;
+    }
+
+    it('keeps a trace with empty arrays visible, with its legend item and no points', async () => {
+        await Plotly.newPlot(gd, figure(), layout());
+        const empty = gd._fullData[1];
+        expect(empty.visible).toBe(true);
+        expect(empty._length).toBe(0);
+        expect(gd.querySelectorAll('.legend .traces').length).toBe(3);
+        expect(gd.calcdata[1].length).toBe(1);
+        expect(gd._fullLayout.yaxis.range).toEqual([0, 10]);
+    });
+
+    it('hides a trace with no x and no y, as scatter does', async () => {
+        await Plotly.newPlot(gd, [{ type: 'scattercanvas', name: 'nothing' }, figure()[0]], layout());
+        expect(gd._fullData[0].visible).toBe(false);
+    });
+
+    it('empties and refills traces on the fast path, in one call with other traces', async () => {
+        await Plotly.newPlot(gd, figure(), layout());
+        const fallbacks = spyFallback();
+
+        // A gets its first point and B loses its points, with a new line
+        await Plotly.updateCanvas(gd, { x: [[0, 10], [5], []], y: [[7, 7], [6], []] }, {}, [0, 1, 2]);
+        expect(fallbacks()).toBe(0);
+        expect(gd._fullData.map((t) => [t.visible, t._length])).toEqual([
+            [true, 2],
+            [true, 1],
+            [true, 0]
+        ]);
+        expect(isRed(readPixel(gd, ...dataToPx(gd, 5, 6)))).toBe(true);
+        expect(isBlue(readPixel(gd, ...dataToPx(gd, 1, 3)))).toBe(false);
+        expect(gd.querySelectorAll('.legend .traces').length).toBe(3);
+
+        // and back
+        await Plotly.updateCanvas(gd, { x: [[], [1, 2]], y: [[], [3, 4]] }, {}, [1, 2]);
+        expect(fallbacks()).toBe(0);
+        expect(isRed(readPixel(gd, ...dataToPx(gd, 5, 6)))).toBe(false);
+        expect(isBlue(readPixel(gd, ...dataToPx(gd, 1, 3)))).toBe(true);
+    });
+
+    it('appends the first points of an empty trace on the fast path', async () => {
+        await Plotly.newPlot(gd, figure(), layout());
+        const fallbacks = spyFallback();
+        await Plotly.extendCanvas(gd, { x: [[5]], y: [[6]] }, [1], 100);
+        expect(fallbacks()).toBe(0);
+        expect(gd._fullData[1]._length).toBe(1);
+        expect(isRed(readPixel(gd, ...dataToPx(gd, 5, 6)))).toBe(true);
+    });
+
+    it('leaves an emptied trace out of autorange and hover', async () => {
+        await Plotly.newPlot(
+            gd,
+            [
+                { type: 'scattercanvas', mode: 'lines', x: [0, 5, 10], y: [0, 5, 10] },
+                { type: 'scattercanvas', mode: 'markers', x: [5], y: [100] }
+            ],
+            { width: 400, height: 300, hovermode: 'closest' }
+        );
+        expect(gd._fullLayout.yaxis.range[1]).toBeGreaterThan(100);
+        const fallbacks = spyFallback();
+
+        await Plotly.updateCanvas(gd, { x: [[]], y: [[]] }, {}, [1]);
+        expect(fallbacks()).toBe(0);
+        expect(gd._fullLayout.yaxis.range[1]).toBeLessThan(15);
+
+        Plotly.Fx.hover(gd, { xval: 5, yval: 5 }, 'xy');
+        expect(gd._hoverdata.map((d) => d.curveNumber)).toEqual([0]);
+    });
+
+    it('matches a fresh plot of the same data after it empties and refills', async () => {
+        await Plotly.newPlot(gd, figure(), layout());
+        await Plotly.updateCanvas(gd, { x: [[5], []], y: [[6], []] }, {}, [1, 2]);
+        await Plotly.updateCanvas(gd, { x: [[], [8]], y: [[], [2]] }, {}, [1, 2]);
+        canvasLayer.flush(gd);
+        const after = gd.querySelector('canvas.canvas-layer').toDataURL();
+        const fullAfter = gd._fullData.map((t) => [t.visible, t._length, t.mode]);
+
+        const gd2 = createGraphDiv();
+        const fresh = figure();
+        fresh[1].x = [];
+        fresh[1].y = [];
+        fresh[2].x = [8];
+        fresh[2].y = [2];
+        await Plotly.newPlot(gd2, fresh, layout());
+        canvasLayer.flush(gd2);
+        expect(gd2.querySelector('canvas.canvas-layer').toDataURL()).toBe(after);
+        expect(gd2._fullData.map((t) => [t.visible, t._length, t.mode])).toEqual(fullAfter);
+        Plotly.purge(gd2);
+        gd2.remove();
     });
 });

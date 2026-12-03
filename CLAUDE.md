@@ -290,6 +290,7 @@ If a frame costs much more than these numbers, an update probably falls back. Co
 - A `heatmapcanvas` with more columns than device pixels shows the peak of the columns in each pixel.
 - After a fast-path update, a lines-only `scattercanvas` trace keeps its coordinate arrays, not one calcdata item per point. Hover and selection build the full calcdata when they need it. Code that reads `gd.calcdata` directly must not expect one item per point.
 - Range-slider previews do not show canvas traces.
+- A `scattercanvas` trace with an empty `x` or `y` array stays visible, with no points, and keeps its legend item. In `scatter` and `scattergl`, it is hidden. This keeps a trace that empties and gets points again on the fast paths.
 
 ## Step 7: verify
 
@@ -339,6 +340,7 @@ The trace folders keep a JavaScript `index.js`, because `tasks/generate_entry_po
 - The mip levels keep their `values` up to date on each append, for every level. Their canvas is colored only when a paint picks the level (`paintMipLevel` in `pickMipLevel`). Rows that changed since then are in `dirty`; after a color change or a build, `allDirty` is set. So the canvas of a level that no paint uses can be out of date. Read the `values`, not the canvas.
 - `cd0._canvasZStale` marks a heatmap `cd0.z` that appends left out of date. Hover uses `makeZView`. Cell labels call `refreshCalcdata`.
 - `cd0._canvasLines` marks lazy scatter calcdata. `materialize` replaces it in `gd.calcdata` for hover and selection.
+- A `scattercanvas` trace with an empty array has `visible: true` and `_length: 0` (`defaults.ts`). Only a trace with no `x` and no `y` gets `visible: false`: `handleXYDefaults` sets `_length` only when an array is there. Its calcdata is one `{x: BADNUM, y: BADNUM}` item, from `plots.doCalcdata`, `recalcTraces` or `materialize`. `applyTraceUpdate` takes a length of 0 as valid for these traces.
 - The fast paths call `repaintOrDefer`, not `repaint`, so that `batchCanvas` can merge repaints.
 - In a batch, `updateRanges` only saves the ranges from before the batch. `batchCanvas` calls `flushRanges` at the end, then repaints. So axis ranges inside a batch are the old ones.
 - Tick labels of a scrolling axis get a new `translate` on each draw. `Drawing.bBox` shifts the cached box for a translate-only transform. Without that, each label is cloned and measured on each frame.
