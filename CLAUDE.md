@@ -184,6 +184,7 @@ Change `type` only. Keep every other attribute, so that the screenshots stay com
 | `Plotly.restyle(gd, {zmin, zmax})` from a dB range control | `Plotly.updateCanvas(gd, {zmin: [lo], zmax: [hi]}, {}, [0])` |
 | `Plotly.restyle(gd, {colorscale: name})` from a colormap control | `Plotly.updateCanvas(gd, {colorscale: [name]}, {}, [0])` |
 | a spectrum update and a waterfall append in one frame | both calls inside `Plotly.batchCanvas`, as shown below |
+| `Plotly.react` that removes a trace while it has no points, or adds it back | keep the trace in the figure, and send empty arrays: `Plotly.updateCanvas(gd, {x: [[]], y: [[]]}, {}, [i])` |
 
 Keep style changes, titles and axis settings on `Plotly.update` or `Plotly.relayout`. Do not mix them into the frame loop, because they make the call fall back.
 
@@ -232,6 +233,7 @@ These need no change to the fork. Each one was measured in the demo spectrum ana
 - **Send one `batchCanvas` call per display frame.** If data arrives faster, keep the latest spectrum and merge the waterfall rows (next item). Send them from `requestAnimationFrame`.
 - **Cap the waterfall rows at a few per pixel.** A 330-pixel waterfall cannot show 7,200 rows. Keep about 1,200 rows: merge the spectra that arrive within one row interval into one row, with the peak of each bin. A 120 s window at 60 frames per second then needs 1,200 rows, not 7,200, and the texture stays small.
 - **Keep a time window, not a row count** (see "Spectrogram and waterfall setup").
+- **Keep traces that come and go in the figure, with empty arrays while they have no points.** A `scattercanvas` trace that empties or gets points again stays on the fast path, in the same call as the other traces. Do not remove and add the trace, and do not split the call for it: each costs a full redraw. Remove old workarounds that do this. An empty trace keeps its legend item; report that to the user (see "Known differences").
 - **Keep the shapes and annotations that do not change equal from frame to frame.** `updateCanvas` keeps the full item of an item that equals an old item, at any index, and skips its defaults (about 55 µs for each item). A new object with the same content counts as equal. A value that changes a little on each frame, such as a marker position, makes the item new.
 - **Send fewer shapes and annotations per frame.** Each changed item costs its defaults, and each annotation costs a text layout. Update markers that move only when their value changes.
 - **Use line shapes with `label` for labels in data coordinates on a scrolling axis.** Annotations pad the autorange by their text size.
